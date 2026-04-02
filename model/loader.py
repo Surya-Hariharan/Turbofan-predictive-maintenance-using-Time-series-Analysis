@@ -40,6 +40,22 @@ class KGATDataLoader:
 
         self.n_nodes = self.n_entities + self.n_users
 
+        self._validate_sanity()
+
+        self.item_popularity = np.bincount(
+            self.train_cf[:, 1], minlength=self.n_items
+        ).astype(np.int64)
+        self.valid_negative_users = np.asarray(
+            [
+                int(user)
+                for user, items in self.train_user_dict.items()
+                if len(items) < self.n_items
+            ],
+            dtype=np.int64,
+        )
+        if len(self.valid_negative_users) == 0:
+            raise ValueError("Unable to sample negatives: every user interacted with all items.")
+
         edge_index, edge_type = self._build_edge_index()
         self.edge_index_np = edge_index
         self.edge_type_np = edge_type
@@ -120,6 +136,89 @@ class KGATDataLoader:
             return len(self.relation2id)
         return int(self.kg_triples[:, 1].max() + 1)
 
+    @staticmethod
+    def _is_contiguous_ids(values: list[int] | set[int]) -> bool:
+        sorted_values = sorted(int(v) for v in values)
+        return sorted_values == list(range(len(sorted_values)))
+
+    def _validate_sanity(self) -> None:
+        if self.train_cf.ndim != 2 or self.train_cf.shape[1] != 2:
+            raise ValueError("train_cf must have shape [N, 2].")
+        if self.test_cf.ndim != 2 or self.test_cf.shape[1] != 2:
+            raise ValueError("test_cf must have shape [N, 2].")
+        if self.kg_triples.ndim != 2 or self.kg_triples.shape[1] != 3:
+            raise ValueError("kg_triples must have shape [N, 3].")
+
+        if self.train_cf.min() < 0 or self.test_cf.min() < 0 or self.kg_triples.min() < 0:
+            raise ValueError("Negative IDs are not allowed in CF/KG files.")
+
+        if int(self.train_cf[:, 0].max()) >= self.n_users or int(self.test_cf[:, 0].max()) >= self.n_users:
+            raise ValueError("User IDs exceed n_users.")
+        if int(self.train_cf[:, 1].max()) >= self.n_items or int(self.test_cf[:, 1].max()) >= self.n_items:
+            raise ValueError("Item IDs exceed n_items.")
+        if int(self.kg_triples[:, 0].max()) >= self.n_entities or int(self.kg_triples[:, 2].max()) >= self.n_entities:
+            raise ValueError("KG entity IDs exceed n_entities.")
+        if int(self.kg_triples[:, 1].max()) >= self.base_n_relations:
+            raise ValueError("KG relation IDs exceed base_n_relations.")
+
+        train_pairs = set(map(tuple, self.train_cf.tolist()))
+        if len(train_pairs) != len(self.train_cf):
+            raise ValueError("Duplicate user-item rows found in train split.")
+
+        test_pairs = set(map(tuple, self.test_cf.tolist()))
+        if len(test_pairs) != len(self.test_cf):
+            raise ValueError("Duplicate user-item rows found in test split.")
+
+        overlap = train_pairs & test_pairs
+        if overlap:
+            raise ValueError("Train/test leakage detected: overlapping user-item rows.")
+
+        if self.mappings.get("user2id"):
+            user_ids = {int(v) for v in self.mappings["user2id"].values()}
+            if not self._is_contiguous_ids(user_ids):
+                raise ValueError("user2id values are not contiguous from 0..N-1.")
+
+            train_users = set(int(u) for u in self.train_user_dict.keys())
+            if not user_ids.issubset(train_users):
+                raise ValueError("Not all mapped users appear in the train split.")
+
+        if self.mappings.get("item2id"):
+            item_ids = {int(v) for v in self.mappings["item2id"].values()}
+            if not self._is_contiguous_ids(item_ids):
+                raise ValueError("item2id values are not contiguous from 0..N-1.")
+
+        if self.entity2id:
+            entity_ids = {int(v) for v in self.entity2id.values()}
+            if not self._is_contiguous_ids(entity_ids):
+                raise ValueError("entity2id values are not contiguous from 0..N-1.")
+
+        if self.relation2id:
+            relation_ids = {int(v) for v in self.relation2id.values()}
+            if not self._is_contiguous_ids(relation_ids):
+                raise ValueError("relation2id values are not contiguous from 0..N-1.")
+
+    def get_most_popular_items(
+        self,
+        topk: int,
+        exclude_items: set[int] | None = None,
+    ) -> list[int]:
+        if topk <= 0:
+            return []
+
+        excluded = exclude_items or set()
+        ranked = np.argsort(-self.item_popularity)
+
+        result: list[int] = []
+        for item in ranked:
+            item = int(item)
+            if item in excluded:
+                continue
+            result.append(item)
+            if len(result) >= topk:
+                break
+
+        return result
+
     def _build_edge_index(self) -> tuple[np.ndarray, np.ndarray]:
         edges_src: list[int] = []
         edges_dst: list[int] = []
@@ -175,8 +274,7 @@ class KGATDataLoader:
         return edge_index, edge_type, edge_weight
 
     def sample_bpr_batch(self, batch_size: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        users = np.asarray(list(self.train_user_dict.keys()), dtype=np.int64)
-        sampled_users = self.rng.choice(users, size=batch_size, replace=True)
+        sampled_users = self.rng.choice(self.valid_negative_users, size=batch_size, replace=True)
 
         pos_items = np.empty(batch_size, dtype=np.int64)
         neg_items = np.empty(batch_size, dtype=np.int64)

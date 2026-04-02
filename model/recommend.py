@@ -52,23 +52,34 @@ def build_recommendation_frame(
     id2user_raw = {int(v): k for k, v in user2id.items()}
     id2item_raw = {int(v): k for k, v in item2id.items()}
 
-    rows: list[dict[str, int | str]] = []
-    for user_id in sorted(data_loader.train_user_dict.keys()):
+    if user2id:
+        user_ids = sorted(int(v) for v in user2id.values())
+    else:
+        user_ids = sorted(data_loader.train_user_dict.keys())
+
+    rows: list[dict[str, int | str | bool]] = []
+    for user_id in user_ids:
         seen_items = data_loader.train_user_dict.get(user_id, set())
-        rec_items = model.recommend(
-            user_id=user_id,
-            edge_index=edge_index,
-            edge_type=edge_type,
-            edge_weight=edge_weight,
-            topk=topk,
-            exclude_items=seen_items,
-        )
+        is_cold_user = user_id not in data_loader.train_user_dict
+
+        if is_cold_user:
+            rec_items = data_loader.get_most_popular_items(topk=topk, exclude_items=seen_items)
+        else:
+            rec_items = model.recommend(
+                user_id=user_id,
+                edge_index=edge_index,
+                edge_type=edge_type,
+                edge_weight=edge_weight,
+                topk=topk,
+                exclude_items=seen_items,
+            )
 
         for rank, item_id in enumerate(rec_items, start=1):
             rows.append(
                 {
                     "user_id": int(user_id),
                     "user_raw": str(id2user_raw.get(int(user_id), user_id)),
+                    "is_cold_user": bool(is_cold_user),
                     "rank": int(rank),
                     "item_id": int(item_id),
                     "item_raw": str(id2item_raw.get(int(item_id), item_id)),

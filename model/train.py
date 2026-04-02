@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import random
+import time
 from pathlib import Path
 
 import numpy as np
@@ -53,6 +54,7 @@ def train(args: argparse.Namespace) -> None:
     patience = 0
 
     for epoch in range(1, args.epochs + 1):
+        epoch_start = time.perf_counter()
         model.train()
         epoch_losses: list[float] = []
 
@@ -80,15 +82,23 @@ def train(args: argparse.Namespace) -> None:
                 l2_reg=args.l2_reg,
             )
 
-            optimizer.zero_grad()
+            if not torch.isfinite(loss):
+                raise FloatingPointError(f"Non-finite loss encountered at epoch {epoch}: {loss.item()}")
+
+            optimizer.zero_grad(set_to_none=True)
             loss.backward()
+
+            if args.grad_clip > 0:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=args.grad_clip)
+
             optimizer.step()
 
             epoch_losses.append(float(loss.item()))
 
         avg_loss = float(np.mean(epoch_losses)) if epoch_losses else 0.0
 
-        log_message = f"Epoch {epoch:03d} | loss={avg_loss:.6f}"
+        epoch_seconds = time.perf_counter() - epoch_start
+        log_message = f"Epoch {epoch:03d} | loss={avg_loss:.6f} | t={epoch_seconds:.2f}s"
 
         if epoch % args.eval_every == 0:
             metrics = evaluate_model(
@@ -149,6 +159,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dropout", type=float, default=0.1)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--l2-reg", type=float, default=1e-5)
+    parser.add_argument("--grad-clip", type=float, default=5.0)
     parser.add_argument("--eval-every", type=int, default=1)
     parser.add_argument("--patience", type=int, default=5)
     parser.add_argument("--checkpoint-dir", default="model/checkpoints")
