@@ -1,7 +1,10 @@
 import os
 
 
-DATA_PATH = "data/raw"
+DATA_PATHS = [
+    "data/raw",
+    "data/raw/CMaps",
+]
 
 REQUIRED_FILES = [
     "train_FD001.txt",
@@ -15,9 +18,11 @@ def verify() -> bool:
     all_found = True
 
     for file_name in REQUIRED_FILES:
-        path = os.path.join(DATA_PATH, file_name)
+        exists = any(
+            os.path.exists(os.path.join(data_path, file_name)) for data_path in DATA_PATHS
+        )
 
-        if os.path.exists(path):
+        if exists:
             print(f"FOUND: {file_name}")
         else:
             print(f"MISSING: {file_name}")
