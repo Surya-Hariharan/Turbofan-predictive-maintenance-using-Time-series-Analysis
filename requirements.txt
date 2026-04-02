@@ -4,3 +4,20 @@ numpy>=1.26.0
 scikit-learn>=1.4.0
 torch>=2.2.0
 
+# Time Series Analysis
+statsmodels>=0.14.0  # ADF, KPSS, ARIMA, SARIMA, VAR
+arch>=6.2.0          # Phillips-Perron, GARCH
+pmdarima>=2.0.0      # auto_arima for automatic ARIMA order selection
+
+# Visualization
+matplotlib>=3.7.0
+seaborn>=0.13.0
+
+# Model Interpretation & Tracking
+shap>=0.43.0         # Model explainability
+mlflow>=2.9.0        # Experiment tracking
+
+# Utilities
+joblib>=1.3.0        # Model/scaler persistence
+tqdm>=4.66.0         # Progress bars
+
