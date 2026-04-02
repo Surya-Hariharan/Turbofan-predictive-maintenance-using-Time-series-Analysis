@@ -48,3 +48,29 @@ def train_model(
 
 	return model
 
+
+def predict_model(
+	model: BiLSTMModel,
+	X: np.ndarray,
+	batch_size: int = 256,
+) -> np.ndarray:
+	"""Run batched inference and return 1D predictions."""
+	device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+	model = model.to(device)
+	model.eval()
+
+	X_tensor = torch.tensor(X, dtype=torch.float32)
+	loader = DataLoader(X_tensor, batch_size=batch_size, shuffle=False)
+
+	preds: list[np.ndarray] = []
+	with torch.no_grad():
+		for batch_X in loader:
+			batch_X = batch_X.to(device)
+			batch_pred = model(batch_X).detach().cpu().numpy().reshape(-1)
+			preds.append(batch_pred)
+
+	if not preds:
+		return np.empty((0,), dtype=np.float32)
+
+	return np.concatenate(preds, axis=0).astype(np.float32)
+

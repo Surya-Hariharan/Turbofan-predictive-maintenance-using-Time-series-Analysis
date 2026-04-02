@@ -5,6 +5,8 @@ from typing import Iterable
 import pandas as pd
 from sklearn.preprocessing import StandardScaler
 
+from src.models.kalman.kalman_filter import apply_kalman_to_dataframe
+
 
 def add_rul_column(df: pd.DataFrame, max_rul: int = 130) -> pd.DataFrame:
 	"""Create clipped RUL labels from cycle count, per engine."""
@@ -31,7 +33,27 @@ def scale_features(
 	data = df.copy()
 	cols = list(feature_columns)
 
-	scaler = scaler or StandardScaler()
-	data[cols] = scaler.fit_transform(data[cols])
+	if scaler is None:
+		scaler = StandardScaler()
+		data[cols] = scaler.fit_transform(data[cols])
+	else:
+		data[cols] = scaler.transform(data[cols])
+
 	return data, scaler
+
+
+def apply_kalman_denoising(
+	df: pd.DataFrame,
+	feature_columns: Iterable[str],
+	process_variance: float = 1e-5,
+	measurement_variance: float = 1e-2,
+) -> pd.DataFrame:
+	"""Apply Kalman denoising over selected features for each engine trajectory."""
+	return apply_kalman_to_dataframe(
+		df,
+		columns=list(feature_columns),
+		group_column="engine_id",
+		process_variance=process_variance,
+		measurement_variance=measurement_variance,
+	)
 
