@@ -82,48 +82,49 @@ def handle_missing_values(
 	interpolation_gap_limit: int = 5,
 ) -> tuple[pd.DataFrame, dict[str, int]]:
 	"""Handle missing values with forward-fill, interpolation, and imputation flags.
-	
+
 	Strategy:
 	1. Forward-fill within each engine trajectory
-	2. Linear interpolation for gaps > interpolation_gap_limit cycles
-	3. Add binary indicator columns (sensor_N_imputed) for imputed values
-	
+	2. Linear interpolation for remaining gaps (up to interpolation_gap_limit cycles)
+	3. Add binary indicator columns (sensor_N_imputed = 1 where value was imputed)
+	   so models can discount imputed observations.
+
 	Args:
 		df: DataFrame with potential missing values
 		group_col: Column to group by (default: engine_id)
-		interpolation_gap_limit: Max gap size for interpolation (default: 5 cycles)
-	
+		interpolation_gap_limit: Max gap size for linear interpolation (default: 5)
+
 	Returns:
 		Tuple of (processed_dataframe, imputation_metadata_dict)
 	"""
 	data = df.copy()
 	imputation_metadata = {}
-	
+
 	numeric_cols = data.select_dtypes(include=[np.number]).columns.tolist()
 	exclude_cols = [group_col, 'cycle', 'rul'] if 'rul' in data.columns else [group_col, 'cycle']
 	impute_cols = [col for col in numeric_cols if col not in exclude_cols]
-	
+
 	for col in impute_cols:
-		if data[col].isna().any():
-			original_na_count = data[col].isna().sum()
-			
-			# Forward-fill within each engine
-			data[col] = data.groupby(group_col)[col].fillna(method='ffill')
-			
-			# Linear interpolation for remaining gaps
-			data[col] = data.groupby(group_col)[col].apply(
-				lambda x: x.interpolate(method='linear', limit=interpolation_gap_limit)
-			).reset_index(level=0, drop=True)
-			
-			# Add imputation flag column
-			imputed_mask = data[col].isna()
-			if imputed_mask.any():
-				data[f"{col}_imputed"] = imputed_mask.astype(int)
-				imputation_metadata[col] = int(imputed_mask.sum())
-			else:
-				data[f"{col}_imputed"] = 0
-				imputation_metadata[col] = int(original_na_count)
-	
+		# Capture original NaN positions BEFORE any filling
+		original_na_mask = data[col].isna()
+		original_na_count = int(original_na_mask.sum())
+
+		if original_na_count == 0:
+			continue
+
+		# Step 1: forward-fill within each engine trajectory (pandas 2.x compatible)
+		data[col] = data.groupby(group_col)[col].transform(lambda x: x.ffill())
+
+		# Step 2: linear interpolation for gaps that survived forward-fill
+		data[col] = (
+			data.groupby(group_col, group_keys=False)[col]
+			.apply(lambda x: x.interpolate(method='linear', limit=interpolation_gap_limit))
+		)
+
+		# Step 3: add binary imputation indicator based on ORIGINAL missing positions
+		data[f"{col}_imputed"] = original_na_mask.astype(int)
+		imputation_metadata[col] = original_na_count
+
 	return data, imputation_metadata
 
 
