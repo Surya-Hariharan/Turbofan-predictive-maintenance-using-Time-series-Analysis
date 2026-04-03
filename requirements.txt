@@ -8,6 +8,7 @@ torch>=2.2.0
 statsmodels>=0.14.0  # ADF, KPSS, ARIMA, SARIMA, VAR
 arch>=6.2.0          # Phillips-Perron, GARCH
 pmdarima>=2.0.0      # auto_arima for automatic ARIMA order selection
+ruptures>=1.1.0      # Structural break detection (Bai-Perron, PELT, Binseg)
 
 # Visualization
 matplotlib>=3.7.0
