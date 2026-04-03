@@ -1,0 +1,62 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Model Configuration — Part 3 Classical & Linear Time Series Models
+# ═══════════════════════════════════════════════════════════════════════════════
+
+part3_classical_tsa:
+
+  # ── §3.1 AR / MA / ARMA baseline ─────────────────────────────────────────
+  arma:
+    ar_p_range: [1, 5]          # PACF cut-off range for AR order
+    ma_q_range: [1, 3]          # ACF cut-off range for MA order
+    grid_p_max: 5               # Grid search upper bound for p
+    grid_q_max: 3               # Grid search upper bound for q
+    information_criterion: aic  # 'aic' or 'bic'
+
+  # ── §3.2 ARIMA ───────────────────────────────────────────────────────────
+  arima:
+    start_p: 1
+    max_p: 6
+    start_q: 0
+    max_q: 4
+    d: null                     # null → auto-determined by ADF/KPSS
+    seasonal: false
+    information_criterion: aic
+    stepwise: true
+
+  # ── §3.3 SARIMA ──────────────────────────────────────────────────────────
+  sarima:
+    seasonal_P_range: [0, 2]
+    seasonal_D_range: [0, 1]
+    seasonal_Q_range: [0, 2]
+    default_seasonal_period: 6  # FD002 typical s ≈ 6
+
+  # ── §3.4 SARIMAX ─────────────────────────────────────────────────────────
+  sarimax:
+    exog_columns:
+      - op_setting_1
+      - op_setting_2
+      - op_setting_3
+
+  # ── §3.5 VAR ─────────────────────────────────────────────────────────────
+  var:
+    max_lags: 10
+    n_top_sensors: 4
+    ic: aic                     # Information criterion for lag selection
+    granger_significance: 0.05
+
+  # ── §3.6 Regime-Switching ────────────────────────────────────────────────
+  regime_switching:
+    max_delay: 5                # d ∈ [1, max_delay]
+    threshold_quantile_range:
+      - 0.10
+      - 0.90
+    n_threshold_candidates: 50  # Grid resolution for c
+    star_gamma_init: 1.0        # Initial γ for STAR logistic transition
+    star_n_restarts: 5          # Multi-start for curve_fit robustness
+
+  # ── Evaluation ───────────────────────────────────────────────────────────
+  evaluation:
+    train_engines: [1, 80]      # Engines for fitting
+    eval_engines: [81, 100]     # Engines for evaluation
+    forecast_horizon: 30        # Last N cycles for hold-out evaluation
+    ljung_box_lags: [5, 10, 20]
