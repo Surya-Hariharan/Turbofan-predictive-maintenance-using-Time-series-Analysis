@@ -1,9 +1,0 @@
-{
-  "dataset": "FD001",
-  "train_rows": 20631,
-  "interaction_rows": 20451,
-  "num_users": 100,
-  "num_items": 293,
-  "min_user_interactions": 128,
-  "min_item_interactions": 5
-}
