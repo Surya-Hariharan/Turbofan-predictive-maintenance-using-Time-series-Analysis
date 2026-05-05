@@ -47,7 +47,12 @@ def run_full_evaluation(
 
 	final_cycles = predictions_df.sort_values(["engine_id", "cycle"]).groupby("engine_id", as_index=False).tail(1)
 	nasa = float(nasa_score(final_cycles["rul_true"].to_numpy(dtype=float), final_cycles["rul_pred"].to_numpy(dtype=float))) if not final_cycles.empty else float("nan")
-	per_engine = nasa_score_per_engine(final_cycles)
+	per_engine = nasa_score_per_engine(
+		final_cycles,
+		pred_col="rul_pred",
+		true_col="rul_true",
+		engine_col="engine_id",
+	)
 
 	residual_plot_path = output_dir / f"residual_diagnostics_{model_name}.png"
 	nasa_plot_path = output_dir / f"nasa_score_breakdown_{model_name}.png"
@@ -58,7 +63,7 @@ def run_full_evaluation(
 	assumptions = check_residual_assumptions(residuals)
 	interpretation = interpret_nasa_score(nasa)
 
-	engine_table = per_engine.to_markdown(index=False) if not per_engine.empty else "No engine-level rows available."
+	engine_table = per_engine.to_string(index=False) if not per_engine.empty else "No engine-level rows available."
 	assumption_lines = "\n".join(
 		f"- {name}: {'PASS' if info['passed'] else 'FAIL'} ({info['interpretation']})"
 		for name, info in assumptions.items()
@@ -130,5 +135,5 @@ def compare_all_models(results: dict[str, dict[str, Any]], output_dir: Path) -> 
 	table.loc[0, "leader"] = "★"
 
 	table.to_csv(output_dir / "final_comparison_table.csv", index=False)
-	(output_dir / "final_comparison_table.md").write_text(table.to_markdown(index=False) + "\n", encoding="utf-8")
+	(output_dir / "final_comparison_table.md").write_text(table.to_string(index=False) + "\n", encoding="utf-8")
 	return table

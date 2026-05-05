@@ -284,7 +284,7 @@ def save_pretrained(model: nn.Module, scaler: StandardScaler, path: Path) -> Non
 
 def load_pretrained(path: Path, model_type: str) -> tuple[nn.Module, StandardScaler]:
 	"""Load a pretrained model checkpoint and its scaler from disk."""
-	checkpoint = torch.load(Path(path), map_location="cpu")
+	checkpoint = torch.load(Path(path), map_location="cpu", weights_only=False)
 	requested_type = model_type.lower().strip()
 	checkpoint_type = str(checkpoint.get("model_type", requested_type)).lower()
 	if checkpoint_type != requested_type:
