@@ -137,9 +137,11 @@ def compute_health_index_pca(
     # Check correlation with RUL
     rul_values = df[rul_col].values
     corr_with_rul = np.corrcoef(health_index, rul_values)[0, 1]
+    original_corr = corr_with_rul
     
     # Flip sign if needed (convention: HI decreases as RUL decreases)
-    if flip_sign_for_degradation and corr_with_rul > 0:
+    sign_flipped = flip_sign_for_degradation and (original_corr > 0)
+    if sign_flipped:
         health_index = -health_index
         corr_with_rul = -corr_with_rul
     
@@ -158,7 +160,7 @@ def compute_health_index_pca(
         'n_sensors': len(sensor_columns),
         'sensor_columns': sensor_columns,
         'pca_mean': pca.mean_.tolist(),
-        'sign_flipped': flip_sign_for_degradation and (corr_with_rul < 0 before flip)
+        'sign_flipped': sign_flipped,
     }
     
     return HealthIndexResult(

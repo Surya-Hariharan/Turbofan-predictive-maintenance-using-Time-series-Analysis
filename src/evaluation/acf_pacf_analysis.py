@@ -538,18 +538,22 @@ def analyze_time_series(
     # 1. Stationarity tests
     if include_stationarity:
         if stationarity_results is None:
-            # Run stationarity tests
-            from src.evaluation.stationarity_tests import StationarityTester
+            # Run stationarity tests using analysis module functions
+            from src.analysis.stationarity import run_adf_test, run_kpss_test, run_phillips_perron_test
             
-            tester = StationarityTester()
-            adf = tester.run_adf_test(series)
-            kpss = tester.run_kpss_test(series)
-            pp = tester.run_phillips_perron_test(series)
+            adf = run_adf_test(series)
+            kpss = run_kpss_test(series)
+            pp = run_phillips_perron_test(series)
             
-            results['adf_pvalue'] = adf.p_value
-            results['kpss_pvalue'] = kpss.p_value
-            results['pp_pvalue'] = pp.p_value
-            results['is_stationary'] = adf.is_stationary and kpss.is_stationary
+            # Extract p-values from dictionaries
+            results['adf_pvalue'] = adf.get('pval', np.nan)
+            results['kpss_pvalue'] = kpss.get('pval', np.nan)
+            results['pp_pvalue'] = pp.get('pval', np.nan)
+            
+            # Determine stationarity: ADF reject_h0 (p < 0.05) and NOT KPSS reject_h0
+            adf_stationary = adf.get('reject_h0', False)
+            kpss_stationary = not kpss.get('reject_h0', True)  # KPSS: reject means non-stationary
+            results['is_stationary'] = adf_stationary and kpss_stationary
             results['suggested_d'] = 0 if results['is_stationary'] else 1
         else:
             # Use pre-computed results

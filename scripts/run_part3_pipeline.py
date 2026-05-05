@@ -50,7 +50,7 @@ from src.models.tsa.arma_models import (
 )
 from src.models.tsa.sarimax_model import (
     auto_select_arima, fit_arima, fit_sarima, fit_sarimax,
-    compare_arima_vs_sarima, plot_arima_forecast,
+    compare_arima_vs_sarima, plot_arima_forecast as plot_sarimax_forecast,
     estimate_seasonal_period,
 )
 from src.models.tsa.var_model import (
@@ -232,7 +232,7 @@ def run_arima(
             print(f"    {arima_result.ljung_box.to_string(index=False)}")
 
         # Plot
-        plot_arima_forecast(
+        plot_sarimax_forecast(
             arima_result,
             save_path=experiments_dir / f"arima_forecast_engine{engine_id}.png",
         )
@@ -285,7 +285,7 @@ def run_sarima(
         print(f"    Best seasonal order: {so}")
         print(f"    {sarima_result.interpretation}")
 
-        plot_arima_forecast(
+        plot_sarimax_forecast(
             sarima_result,
             save_path=experiments_dir / f"sarima_forecast_engine{engine_id}.png",
         )
@@ -336,7 +336,7 @@ def run_sarimax(
         )
         print(f"    {sarimax_result.interpretation}")
 
-        plot_arima_forecast(
+        plot_sarimax_forecast(
             sarimax_result,
             save_path=experiments_dir / f"sarimax_forecast_engine{engine_id}.png",
         )

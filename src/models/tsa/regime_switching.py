@@ -119,19 +119,20 @@ def fit_tar(
     n_threshold_candidates: int = 50,
     quantile_range: Tuple[float, float] = (0.10, 0.90),
     holdout: int = 30,
+    delay_variable: Optional[np.ndarray] = None,
 ) -> TARResult:
     """Fit TAR (Threshold AutoRegressive) model.
 
-    Partitions state space by threshold variable y_{t-d}:
-      If y_{t-d} ≤ c:  regime 1 (healthy dynamics)
-      If y_{t-d} > c:  regime 2 (degraded dynamics)
+    Partitions state space by threshold variable (endogenous or exogenous):
+      If threshold_{t-d} ≤ c:  regime 1 (healthy dynamics)
+      If threshold_{t-d} > c:  regime 2 (degraded dynamics)
 
     Grid searches over delay d ∈ [1, max_delay] and threshold c.
 
     Parameters
     ----------
     series : pd.Series
-        Health Index series for a single engine.
+        Health Index series for a single engine (endogenous variable).
     p : int
         AR order within each regime.
     max_delay : int
@@ -142,6 +143,9 @@ def fit_tar(
         (lower, upper) quantile range for threshold grid.
     holdout : int
         Hold-out window for evaluation.
+    delay_variable : np.ndarray, optional
+        External threshold variable. If None, uses lagged endogenous series (y_{t-d}).
+        If provided, must have same length as series (and same train/test split).
 
     Returns
     -------
@@ -157,16 +161,22 @@ def fit_tar(
     y_test = y[-holdout:]
     n_train = len(y_train)
 
+    # If no external threshold variable provided, use lagged endogenous series
+    if delay_variable is None:
+        delay_variable = y
+
+    delay_variable_train = delay_variable[:-holdout]
+
     best_aic = np.inf
     best_params: Dict = {}
 
     for d in range(1, max_delay + 1):
-        # Build threshold variable: y_{t-d}
+        # Build threshold variable: delay_variable_{t-d}
         start = max(p, d)
         if start >= n_train - 5:
             continue
 
-        threshold_var = y_train[start - d: n_train - d]
+        threshold_var = delay_variable_train[start - d: n_train - d]
         lo = np.quantile(threshold_var, quantile_range[0])
         hi = np.quantile(threshold_var, quantile_range[1])
         c_candidates = np.linspace(lo, hi, n_threshold_candidates)
@@ -287,14 +297,16 @@ def fit_setar(
 ) -> TARResult:
     """Fit SETAR (Self-Exciting TAR) model.
 
-    Identical to TAR but the threshold variable is the lagged value
-    of the series itself: y_{t-d}.  Appropriate for sensors whose
+    Self-Exciting TAR explicitly uses the lagged value of the series itself 
+    as the threshold variable: y_{t-d}. Appropriate for sensors whose
     fault dynamics are self-driven (accumulated damage → more damage).
+
+    Mathematically: the threshold variable is the endogenous series lagged d steps.
 
     Parameters
     ----------
     series : pd.Series
-        Health Index series.
+        Health Index series (both endogenous and threshold variable).
     p : int
         AR order per regime.
     max_delay : int
@@ -310,10 +322,17 @@ def fit_setar(
     -------
     TARResult
         With ``model_type='SETAR'``.
+
+    Notes
+    -----
+    SETAR is a special case of TAR where the threshold variable is
+    explicitly the lagged endogenous series itself (self-exciting property).
+    This is implemented via fit_tar() with delay_variable=series.values.
     """
-    # SETAR is TAR with threshold variable = Y_{t-d} (same series)
-    # Our TAR implementation already uses y_{t-d} as threshold variable,
-    # so this is structurally identical.
+    # SETAR: use the series itself (lagged) as threshold variable
+    # Extract the raw values to pass as delay_variable
+    delay_var = series.dropna().values.astype(float)
+    
     result = fit_tar(
         series,
         p=p,
@@ -321,6 +340,7 @@ def fit_setar(
         n_threshold_candidates=n_threshold_candidates,
         quantile_range=quantile_range,
         holdout=holdout,
+        delay_variable=delay_var,  # Explicitly use lagged endogenous series
     )
     result.model_type = "SETAR"
     result.interpretation = result.interpretation.replace("TAR(", "SETAR(")
