@@ -12,7 +12,10 @@ import plotly.express as px
 import plotly.graph_objects as go
 from dash import Input, Output, State, dcc, html
 from dash import dash_table
+from dotenv import load_dotenv
 from plotly.subplots import make_subplots
+
+load_dotenv()
 from scipy.stats import zscore
 from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 

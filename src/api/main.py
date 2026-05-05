@@ -8,8 +8,11 @@ from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from dotenv import load_dotenv
 import uvicorn
 from fastapi import FastAPI, Request
+
+load_dotenv()
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
