@@ -356,6 +356,184 @@ python scripts/run_kgat_pipeline.py --dataset FD001
 
 ## Models
 
+The project implements multiple model families:
+
+### Deep Learning Models
+- **BiLSTM** (Bidirectional LSTM) - Primary RUL forecasting model
+- **CNN-LSTM** - Hybrid convolutional + recurrent architecture
+- **Transfer Learning** - Pre-train on FD001, fine-tune on other datasets
+
+### Time Series Models
+- **SARIMAX** - Seasonal ARIMA with exogenous regressors
+- **GARCH** - Volatility modeling for sensor uncertainty
+- **Kalman Filter** - State-space denoising
+
+### Graph Models
+- **KGAT** - Knowledge Graph Attention Networks (stubbed, awaiting implementation)
+
+---
+
+## Quick Start
+
+### 1. Clone and Setup
+
+```bash
+git clone https://github.com/your-username/Turbofan-predictive-maintenance-using-Time-series-Analysis
+cd Turbofan-predictive-maintenance-using-Time-series-Analysis
+
+# Create virtual environment
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Setup frontend (optional, for dashboard)
+cd frontend
+npm install  # or: bun install
+cd ..
+```
+
+### 2. Configure
+
+```bash
+cp .env.example .env
+# Edit .env with your settings (optional for defaults)
+```
+
+### 3. Download Data
+
+The project expects NASA CMAPSS data in `data/raw/`. Download from:
+[NASA Prognostics Data Repository](https://www.nasa.gov/content/prognostics-center-of-excellence-data-set-repository)
+
+Extract to:
+```
+data/raw/
+├── train_FD001.txt
+├── test_FD001.txt
+├── RUL_FD001.txt
+└── ... (other FD00x files)
+```
+
+### 4. Run Pipeline
+
+```bash
+# Execute full pipeline (data → preprocessing → training → evaluation)
+python scripts/run_all.py --dataset FD001
+
+# Or run individual components:
+python scripts/preprocess.py --dataset FD001
+python scripts/train.py --config configs/training_config.yaml
+python scripts/inference.py --dataset FD001
+```
+
+### 5. View Results
+
+```bash
+# Dashboard
+python src/dashboard/app.py
+# Open http://localhost:8050
+
+# API Server
+python -m src.api.main
+# API at http://localhost:8000
+```
+
+---
+
+## Docker Deployment
+
+```bash
+# Build and run with Docker Compose
+docker-compose up --build
+
+# Services available at:
+# - Dashboard: http://localhost:8050
+# - API: http://localhost:8000
+```
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for detailed deployment instructions.
+
+---
+
+## Project Features
+
+✨ **Comprehensive Pipeline**
+- Multi-stage time series analysis
+- Deep learning with transfer learning
+- Real-time predictions and monitoring
+
+📊 **Rich Diagnostics**
+- Stationarity tests (ADF, KPSS, Phillips-Perron)
+- ACF/PACF analysis
+- Structural break detection (CUSUM, Bai-Perron)
+- Residual analysis
+
+🎯 **Advanced Evaluation**
+- NASA asymmetric scoring function
+- RMSE, MAE, R² metrics
+- Model comparison and ranking
+- Experiment tracking with MLflow
+
+🔧 **Production Ready**
+- FastAPI for inference
+- Plotly Dash dashboard
+- Docker containerization
+- Comprehensive error handling
+
+---
+
+## Contributing
+
+We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+
+---
+
+## Citation
+
+If you use this project in research, please cite:
+
+```bibtex
+@software{turbofan_rul_2026,
+  title={Turbofan Predictive Maintenance: Time Series Analysis and Deep Learning},
+  author={Surya, HA},
+  year={2026},
+  url={https://github.com/your-username/Turbofan-predictive-maintenance-using-Time-series-Analysis}
+}
+```
+
+---
+
+## References
+
+- **NASA CMAPSS Dataset**: [Saxena & Goebel (2008)](https://www.nasa.gov/content/prognostics-center-of-excellence-data-set-repository)
+- **BiLSTM for RUL**: [Li et al. (2018)](https://doi.org/10.1109/RELIABILITY.2018.8626814)
+- **Stationarity Tests**: [Phillips & Perron (1988)](https://www.jstor.org/stable/1912280)
+- **Structural Breaks**: [Bai & Perron (1998)](https://doi.org/10.1111/1468-0262.00104)
+
+---
+
+## License
+
+This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
+
+---
+
+## Acknowledgments
+
+- NASA Prognostics Center of Excellence for the CMAPSS dataset
+- PyTorch, TensorFlow communities for deep learning frameworks
+- Statsmodels for time series analysis tools
+- Plotly & Dash for visualization
+
+---
+
+**Maintainer**: Surya HA  
+**Last Updated**: May 2026
+
+For issues, questions, or contributions, open an issue or pull request on GitHub.
+
+
 ### GARCH — Volatility Modelling (`src/models/tsa/garch_model.py`)
 Fits a GARCH(p, q) model on ARIMA residuals to capture heteroskedastic volatility in sensor degradation signals.
 

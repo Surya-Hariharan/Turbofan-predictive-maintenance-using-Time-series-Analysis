@@ -72,14 +72,14 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { title: "Turbofan Predictive Maintenance Dashboard" },
+      { name: "description", content: "Real-time RUL prediction and time-series diagnostics for aircraft turbofan engines using advanced machine learning on NASA CMAPSS data." },
+      { name: "author", content: "Turbofan Maintenance Team" },
+      { property: "og:title", content: "Turbofan Predictive Maintenance Dashboard" },
+      { property: "og:description", content: "Advanced predictive maintenance system for aircraft turbofan engines with real-time RUL forecasting." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
-      { name: "twitter:site", content: "@Lovable" },
+      { name: "twitter:site", content: "@TurbofanMaintenance" },
     ],
     links: [
       {
