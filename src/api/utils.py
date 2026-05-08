@@ -11,6 +11,7 @@ import torch.nn as nn
 
 from src.api.schema import SensorReading
 from src.models.transfer_learning.pretrain import load_pretrained
+from src.utils.config_loader import load_config
 
 
 def load_model_for_serving(model_path: Path, model_type: str) -> nn.Module:
@@ -59,7 +60,11 @@ def preprocess_sensor_reading(reading: SensorReading, scaler) -> np.ndarray:
 def predict_rul(model: nn.Module, reading_array: np.ndarray, window_buffer: deque) -> float:
 	"""Predict RUL from a rolling feature window."""
 	window_buffer.append(np.asarray(reading_array, dtype=np.float32))
-	window_size = int(window_buffer.maxlen or 30)
+	if window_buffer.maxlen is None:
+		config = load_config('configs/training_config.yaml')
+		window_size = config['training']['window_size']
+	else:
+		window_size = int(window_buffer.maxlen)
 
 	buffer_values = list(window_buffer)
 	if len(buffer_values) < window_size:

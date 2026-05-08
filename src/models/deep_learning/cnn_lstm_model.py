@@ -80,6 +80,19 @@ class CNNLSTMModel(nn.Module):
     The model processes multivariate sensor sequences and outputs a single
     RUL (Remaining Useful Life) scalar prediction per sample.
 
+    **MaxPooling Behavior:**
+        MaxPool1d(kernel_size=2, stride=2, padding=1) is used to downsample sequences.
+        
+        Output length formula: floor((seq_len + 2*padding - kernel_size) / stride) + 1
+        
+        Examples with padding=1:
+        - seq_len=30: floor((30 + 2 - 2) / 2) + 1 = 16 timesteps
+        - seq_len=29: floor((29 + 2 - 2) / 2) + 1 = 15 timesteps
+        - seq_len=28: floor((28 + 2 - 2) / 2) + 1 = 15 timesteps
+        
+        The padding=1 ensures that odd-length sequences don't lose timesteps to 
+        pooling rounding. All window_size values >= 2 are supported.
+
     Parameters
     ----------
     n_features : int
@@ -133,8 +146,11 @@ class CNNLSTMModel(nn.Module):
             padding=1,
         )
         self.bn2 = nn.BatchNorm1d(128)
-        # MaxPool1d with padding=1 ensures odd-length sequences don't lose timesteps
-        # e.g., seq_len=29 → floor((29+2*1-2)/2+1) = 15 (not 14)
+        # MaxPool1d(kernel_size=2, stride=2, padding=1) reduces sequence length by ~half.
+        # Formula: output_length = floor((seq_len + 2*padding - kernel_size) / stride) + 1
+        # With padding=1, odd-length sequences are preserved (no data loss):
+        #   - seq_len=29 → floor((29+2-2)/2)+1 = 15 timesteps (not 14)
+        #   - seq_len=30 → floor((30+2-2)/2)+1 = 16 timesteps
         self.maxpool = nn.MaxPool1d(kernel_size=2, padding=1)
         self.dropout2 = nn.Dropout(dropout_rate)
 
@@ -163,12 +179,26 @@ class CNNLSTMModel(nn.Module):
         x : torch.Tensor
             Input tensor of shape (batch_size, seq_len, n_features).
             Represents a batch of multivariate time series sequences.
+            seq_len (window_size) must be >= 2 to support MaxPooling.
 
         Returns
         -------
         torch.Tensor
             Shape (batch_size, 1) — predicted RUL scalar per sample.
+        
+        Raises
+        ------
+        ValueError
+            If sequence length is less than 2.
         """
+        batch_size, seq_len, n_features = x.shape
+        if seq_len < 2:
+            raise ValueError(
+                f"Sequence length must be >= 2 for MaxPooling. "
+                f"Got seq_len={seq_len}. Configure training_config.yaml "
+                f"with window_size >= 2."
+            )
+        
         # Transpose for CNN: (batch, seq_len, features) → (batch, features, seq_len)
         x = x.transpose(1, 2)
 

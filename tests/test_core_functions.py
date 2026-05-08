@@ -10,11 +10,9 @@ import pandas as pd
 import pytest
 
 from src.data.ingestion import load_cmapss
-from src.data.preprocessing import (
-    add_rul_column,
-    kalman_smooth_1d,
-)
+from src.data.preprocessing import add_rul_column
 from src.data.windowing import create_engine_windows
+from src.models.kalman.kalman_filter import kalman_smooth_1d
 from src.evaluation.nasa_score import nasa_score
 
 

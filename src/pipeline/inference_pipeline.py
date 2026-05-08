@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 from src.data.ingestion import load_cmapss
 from src.data.preprocessing import select_feature_columns
 from src.models.transfer_learning.pretrain import load_pretrained
+from src.utils.config_loader import load_config
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -60,9 +61,12 @@ def predict_single_engine(
 	model: torch.nn.Module,
 	scaler: StandardScaler,
 	engine_df: pd.DataFrame,
-	window_size: int = 30,
+	window_size: int | None = None,
 ) -> np.ndarray:
 	"""Produce rolling RUL predictions for a single engine trajectory."""
+	if window_size is None:
+		config = load_config('configs/training_config.yaml')
+		window_size = config['training']['window_size']
 	if engine_df.empty:
 		return np.empty((0,), dtype=np.float32)
 
@@ -101,9 +105,12 @@ def _predict_on_dataset(
 	dataset: str,
 	model_type: str,
 	data_dir: Path,
-	window_size: int = 30,
+	window_size: int | None = None,
 ) -> pd.DataFrame:
 	"""Predict RUL for every eligible cycle in a CMAPSS test set."""
+	if window_size is None:
+		config = load_config('configs/training_config.yaml')
+		window_size = config['training']['window_size']
 	test_path = _resolve_dataset_file(dataset, data_dir, prefix="test")
 	rul_path = _resolve_rul_file(dataset, data_dir)
 	test_df = load_cmapss(str(test_path))

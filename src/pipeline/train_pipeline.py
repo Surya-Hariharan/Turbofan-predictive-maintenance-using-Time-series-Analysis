@@ -17,7 +17,10 @@ from src.data.preprocessing import (
 from src.data.windowing import create_engine_windows
 from src.evaluation.metrics import mae, rmse
 from src.evaluation.nasa_score import nasa_score
+from src.models.deep_learning.lstm_model import BiLSTMModel
+from src.models.deep_learning.cnn_lstm_model import CNNLSTMModel
 from src.models.deep_learning.trainer import predict_model, train_model
+from src.utils.config_loader import load_config
 from src.utils.helpers import save_artifact, save_json
 
 
@@ -96,7 +99,7 @@ def prepare_data(
 
 def prepare_train_val_data(
 	file_path: str,
-	window_size: int = 30,
+	window_size: int | None = None,
 	max_rul: int = 130,
 	val_ratio: float = 0.2,
 	random_state: int = 42,
@@ -121,6 +124,9 @@ def prepare_train_val_data(
 	Returns:
 		Tuple of (X_train, y_train, X_val, y_val, scaler)
 	"""
+	if window_size is None:
+		config = load_config('configs/training_config.yaml')
+		window_size = config['training']['window_size']
 	resolved_path = _resolve_data_path(file_path)
 	raw_df = load_cmapss(resolved_path)
 
@@ -174,7 +180,7 @@ def run_training_pipeline(
 	file_path: str,
 	dataset_tag: str = "FD001",
 	output_dir: str | Path = "models/lstm",
-	window_size: int = 30,
+	window_size: int | None = None,
 	max_rul: int = 130,
 	val_ratio: float = 0.2,
 	random_state: int = 42,
@@ -193,7 +199,7 @@ def run_training_pipeline(
 		file_path: Path to raw CMAPSS training file
 		dataset_tag: Dataset identifier (e.g., FD001)
 		output_dir: Directory to save model, scaler, history artifacts
-		window_size: Temporal window length (default 30, from training_config.yaml)
+		window_size: Temporal window length (default from training_config.yaml)
 		max_rul: RUL clipping value
 		val_ratio: Engine-wise validation split ratio
 		random_state: Random seed for reproducibility
@@ -210,6 +216,9 @@ def run_training_pipeline(
 		Dict with keys: dataset, model_path, scaler_path, history_path,
 		train_samples, val_samples, rmse, mae, nasa_score
 	"""
+	if window_size is None:
+		config = load_config('configs/training_config.yaml')
+		window_size = config['training']['window_size']
 	output_path = Path(output_dir)
 	output_path.mkdir(parents=True, exist_ok=True)
 	
@@ -245,7 +254,29 @@ def run_training_pipeline(
 	model_path = output_path / f"bilstm_{dataset_tag}.pt"
 	history_path = output_path / f"history_{dataset_tag}.json"
 
-	torch.save(model.state_dict(), model_path)
+	# Bundle scaler with model checkpoint for reproducible inference
+	checkpoint = {
+		"model_state_dict": model.state_dict(),
+		"scaler": scaler,
+	}
+	
+	# Extract model metadata for reconstruction during inference
+	if isinstance(model, BiLSTMModel):
+		checkpoint["model_type"] = "bilstm"
+		checkpoint["n_features"] = int(model.lstm.input_size)
+		checkpoint["hidden_size"] = int(model.lstm.hidden_size)
+		checkpoint["num_layers"] = int(model.lstm.num_layers)
+		checkpoint["dropout"] = float(model.lstm.dropout)
+	elif isinstance(model, CNNLSTMModel):
+		checkpoint["model_type"] = "cnn_lstm"
+		checkpoint["n_features"] = int(model.conv1.in_channels)
+		checkpoint["hidden_size"] = int(model.lstm.hidden_size)
+		checkpoint["num_layers"] = int(model.lstm.num_layers)
+		checkpoint["dropout"] = float(model.lstm.dropout)
+	else:
+		raise TypeError(f"Unsupported model type for checkpoint saving: {type(model).__name__}")
+	
+	torch.save(checkpoint, model_path)
 
 	metrics: dict[str, float | str] = {
 		"dataset": dataset_tag,

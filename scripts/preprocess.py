@@ -1,7 +1,7 @@
 """Standalone preprocessing helper for CMAPSS data.
 
-Wraps src.pipeline.train_pipeline.prepare_data() for use as a CLI utility.
-Handles data loading, feature scaling, windowing, and scaler persistence.
+Loads raw CMAPSS files, applies RUL computation, Kalman denoising (optional),
+feature scaling, and saves preprocessed data + scaler for later use.
 """
 
 from __future__ import annotations
