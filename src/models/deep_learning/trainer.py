@@ -36,7 +36,21 @@ class EarlyStopping:
 
 
 class NASALoss(nn.Module):
-    """Asymmetric loss function aligned with the NASA scoring metric."""
+    """Asymmetric loss function aligned with the NASA scoring metric.
+    
+    Penalizes late predictions more heavily than early ones, reflecting practical
+    RUL prediction requirements: early predictions allow preventive action, but
+    late predictions are dangerous.
+    
+    For d = y_pred - y_true:
+    - Early (d < 0): penalty = exp(-d/13) - 1 → smaller values penalized less
+      e.g., d=-10 → exp(0.77)-1 ≈ 1.16; d=-1 → exp(0.077)-1 ≈ 0.08
+    - Late (d >= 0): penalty = exp(d/10) - 1 → larger values penalized more
+      e.g., d=10 → exp(1.0)-1 ≈ 1.72; d=1 → exp(0.1)-1 ≈ 0.11
+    
+    This formula is identical to the evaluation nasa_score() function and
+    implements the official NASA PCoE asymmetric scoring specification.
+    """
     def __init__(self, early_penalty: float = 13.0, late_penalty: float = 10.0):
         super().__init__()
         self.early_penalty = early_penalty

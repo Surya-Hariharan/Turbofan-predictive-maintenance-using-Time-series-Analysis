@@ -60,12 +60,8 @@ def add_rolling_features(
             )
 
             # Handle NaN values: forward fill then backward fill
-            rolling_mean = rolling_mean.fillna(method="ffill").fillna(
-                method="bfill"
-            )
-            rolling_std = rolling_std.fillna(method="ffill").fillna(
-                method="bfill"
-            )
+            rolling_mean = rolling_mean.ffill().bfill()
+            rolling_std = rolling_std.ffill().bfill()
 
             result[f"{sensor}_rolling_mean_{window}"] = rolling_mean
             result[f"{sensor}_rolling_std_{window}"] = rolling_std
@@ -116,7 +112,7 @@ def add_lag_features(
             )
 
             # Forward fill then backward fill to handle lag boundaries
-            lag_col = lag_col.fillna(method="ffill").fillna(method="bfill")
+            lag_col = lag_col.ffill().bfill()
 
             result[f"{sensor}_lag_{lag}"] = lag_col
 

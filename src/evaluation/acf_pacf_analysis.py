@@ -539,11 +539,11 @@ def analyze_time_series(
     if include_stationarity:
         if stationarity_results is None:
             # Run stationarity tests using analysis module functions
-            from src.analysis.stationarity import run_adf_test, run_kpss_test, run_phillips_perron_test
+            from src.analysis.stationarity import run_adf_test, run_kpss_test, run_pp_test
             
             adf = run_adf_test(series)
             kpss = run_kpss_test(series)
-            pp = run_phillips_perron_test(series)
+            pp = run_pp_test(series)
             
             # Extract p-values from dictionaries
             results['adf_pvalue'] = adf.get('pval', np.nan)

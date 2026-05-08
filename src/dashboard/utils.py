@@ -57,6 +57,16 @@ def _load_any_raw(dataset: str) -> pd.DataFrame:
 
 
 def _synthetic_predictions(dataset: str, model: str) -> pd.DataFrame:
+    """Generate synthetic predictions as fallback when real inference artifacts don't exist.
+    
+    TODO: Wire up inference → CSV pipeline to replace this synthetic fallback.
+    Needed:
+    1. Run inference pipeline (scripts/inference.py or src/pipeline/inference_pipeline.py)
+    2. Save predictions to experiments/predictions_{model}_{dataset}.csv
+    3. Format: engine_id, cycle, rul_true, rul_pred, error, abs_error, dataset, model
+    
+    This function is used by load_predictions() when no real CSV is found.
+    """
     rng = np.random.default_rng(_dataset_seed(dataset) + len(model))
     engines = np.arange(1, 51)
     cycles = np.repeat(np.arange(1, 181), len(engines))

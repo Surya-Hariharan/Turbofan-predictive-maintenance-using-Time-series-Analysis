@@ -26,11 +26,11 @@ This project implements a rigorous, multi-stage pipeline for **predictive mainte
 
 | Stage | Description |
 |-------|-------------|
-| **Part 1** | Data ingestion & split (train / val / test) |
-| **Part 2** | Pre-processing, stationarity diagnostics, ACF/PACF, structural breaks |
-| **Part 3** | Feature engineering, Health Index construction, GARCH / SARIMAX / Kalman modelling |
-| **Part 4** | Deep learning RUL regression (LSTM, CNN-LSTM) + transfer learning across sub-datasets |
-| **Part 5** | Evaluation — NASA asymmetric score, RMSE, residual analysis |
+| **Part 1** | Data ingestion, preprocessing, scaling, RUL labels |
+| **Part 2** | Stationarity diagnostics (ADF/KPSS/PP), ACF/PACF, structural breaks |
+| **Part 3** | Feature engineering, Health Index (PCA), feature selection |
+| **Part 4** | Deep learning: BiLSTM/CNN-LSTM training + transfer learning fine-tuning |
+| **Part 5** | Evaluation: NASA asymmetric loss, RMSE, MAE, residual analysis |
 
 ---
 
@@ -66,11 +66,14 @@ This project implements a rigorous, multi-stage pipeline for **predictive mainte
 │   └── sarimax/
 │
 ├── scripts/                    # CLI pipeline runners
-│   ├── run_part2_pipeline.py   # Main Part 2 orchestrator
-│   ├── run_kgat_pipeline.py    # KGAT training/evaluation runner
+│   ├── run_all.py              # Master orchestrator (START HERE)
+│   ├── train.py                # BiLSTM/CNN-LSTM training CLI
+│   ├── inference.py            # Generate predictions on test split
+│   ├── run_part2_pipeline.py   # Diagnostics: stationarity/ACF/PACF/breaks
+│   ├── run_kgat_pipeline.py    # KGAT model training (stub)
 │   ├── preprocess.py           # Standalone preprocessing helper
 │   ├── split_data.py           # Train/val/test split utility
-│   └── build_kg.py             # Knowledge graph construction for KGAT
+│   └── build_kg.py             # Knowledge graph construction (TODO)
 │
 ├── src/                        # Core library
 │   ├── analysis/               # Time-series diagnostic modules
@@ -106,12 +109,12 @@ This project implements a rigorous, multi-stage pipeline for **predictive mainte
 │   │       └── finetune.py
 │   │
 │   ├── evaluation/             # Metrics & analysis
+│   │   ├── __init__.py         # Exports: mae, rmse, nasa_score, etc.
 │   │   ├── metrics.py          # RMSE, MAE wrappers
 │   │   ├── nasa_score.py       # Asymmetric NASA scoring function
-│   │   ├── stationarity_tests.py
-│   │   ├── structural_breaks.py
-│   │   ├── residual_analysis.py
-│   │   └── acf_pacf_analysis.py
+│   │   ├── acf_pacf_analysis.py # ACF/PACF diagnostics
+│   │   ├── residual_analysis.py # Residual diagnostic plots
+│   │   └── model_comparison.py  # Cross-model ranking & comparison
 │   │
 │   ├── pipeline/               # High-level pipeline orchestrators
 │   │   ├── train_pipeline.py
@@ -228,40 +231,110 @@ The main orchestrator for this stage is `scripts/run_part2_pipeline.py`.
 
 ## Running the Project
 
-### Part 2 pipeline
+### Quick Start: Master Orchestrator (Recommended)
+
+Run the entire pipeline end-to-end with a single command:
 
 ```bash
-# Run for FD001 (all steps including plots)
+# Complete workflow: Part 2 → train → inference → dashboard
+python scripts/run_all.py --dataset FD001
+
+# Skip expensive steps (e.g., skip Part 2 diagnostics, skip dashboard)
+python scripts/run_all.py --dataset FD001 --skip-part2 --skip-dashboard
+
+# Custom hyperparameters
+python scripts/run_all.py --dataset FD001 --epochs 100 --lr 0.0005 --use-kalman
+
+# View all options
+python scripts/run_all.py --help
+```
+
+**What `run_all.py` does:**
+1. **Part 2 diagnostics** — Stationarity (ADF/KPSS/PP), ACF/PACF, structural breaks
+2. **Training** — BiLSTM model with train/val split
+3. **Inference** — Generate predictions on test split (saved to CSV)
+4. **Dashboard** — Launch Plotly Dash for visualization
+
+### Part 2 Pipeline (Optional Standalone)
+
+Run diagnostics independently:
+
+```bash
+# Run for FD001 (includes stationarity, ACF/PACF, structural breaks)
 python scripts/run_part2_pipeline.py --dataset FD001
 
-# Run for FD002 (skip plots for speed)
-python scripts/run_part2_pipeline.py --dataset FD002 --skip-plots
-
-# All options
-python scripts/run_part2_pipeline.py --help
+# Skip plots for speed
+python scripts/run_part2_pipeline.py --dataset FD001 --skip-plots
 ```
 
-**Arguments:**
-
-| Argument | Default | Description |
-|----------|---------|-------------|
-| `--dataset` | `FD001` | Sub-dataset tag: FD001 · FD002 · FD003 · FD004 |
-| `--data-dir` | `data/raw` | Path to raw CMAPSS `.txt` files |
-| `--max-rul` | `125` | Piecewise-linear RUL cap |
-| `--n-regimes` | `6` | K-Means clusters for multi-regime datasets |
-| `--skip-plots` | `False` | Skip ACF/PACF and structural break plots |
-
-### Data splitting
+### Preprocessing & Data Splitting
 
 ```bash
-python scripts/split_data.py
+# Standalone preprocessing (load, scale, save to CSV)
+python scripts/preprocess.py --dataset FD001 --use-kalman
+
+# Data splitting utility (show train/val/test partition)
+python scripts/split_data.py --dataset FD001 --train-ratio 0.7
 ```
 
-### KGAT pipeline
+### BiLSTM training
 
 ```bash
-python scripts/run_kgat_pipeline.py
+# Train on FD001 with config defaults and save checkpoint/scaler/history
+python scripts/train.py --dataset FD001
+
+# Example override
+python scripts/train.py --dataset FD002 --epochs 80 --use-kalman
 ```
+
+**Output artifacts:**
+- `models/lstm/bilstm_FD001.pt` — Model checkpoint (state_dict)
+- `models/lstm/scaler_FD001.joblib` — Fitted StandardScaler
+- `models/lstm/history_FD001.json` — Training history and validation metrics
+
+### Inference & Dashboard
+
+**Prediction generation:**
+- `src/pipeline/inference_pipeline.py` — Core inference logic
+- `scripts/inference.py` — CLI wrapper; generates test predictions to CSV
+- Saves to `experiments/predictions/predictions_{model}_{dataset}.csv`
+
+**Dashboard rendering:**
+- `src/dashboard/app.py` — Plotly Dash web application
+- Auto-loads real predictions if CSV exists
+- Falls back to synthetic data if CSV missing
+- **To display real data:** Always run `scripts/inference.py` before launching dashboard
+
+**Note:** `run_all.py` orchestrates this automatically (train → inference → dashboard).
+
+### Transfer Learning Fine-Tuning
+
+Fine-tune a pre-trained baseline on a different dataset:
+
+```bash
+# Integration test: Pre-train on FD001, fine-tune on FD002
+python -m pytest tests/test_transfer_learning_e2e.py -v
+```
+
+This test:
+1. Trains a baseline BiLSTM on FD001
+2. Fine-tunes it on FD002 with partial layer freezing
+3. Compares transfer learning vs. scratch training
+4. Reports improvement metrics
+
+**Note:** For production use, import `compare_transfer_vs_scratch()` from `src.models.transfer_learning.finetune`.
+
+### Knowledge Graph (KGAT) Pipeline
+
+```bash
+# Build knowledge graph (currently a stub—TODO: implement triplet generation)
+python scripts/build_kg.py --dataset FD001
+
+# Train KGAT model (currently a stub—awaits implementation)
+python scripts/run_kgat_pipeline.py --dataset FD001
+```
+
+**Status:** KG triplet generation and KGAT training are stubbed pending domain knowledge integration.
 
 ---
 
@@ -303,3 +376,87 @@ Knowledge Graph Attention Network for graph-structured fault propagation modelli
 ## License
 
 [MIT License](LICENSE)
+
+---
+
+## Architecture Notes & Design Decisions
+
+### Pipeline Orchestration
+
+**Entry points (in order of preference):**
+
+1. **`scripts/run_all.py`** — **Recommended for new users**
+   - Single command runs: Part 2 → train → inference → dashboard
+   - Handles all orchestration and error recovery
+   - Supports skip flags for individual stages
+
+2. **Individual stage scripts** — For custom workflows
+   - `scripts/train.py` — BiLSTM training with model/scaler/history persistence
+   - `scripts/inference.py` — Generate test predictions to CSV
+   - `scripts/run_part2_pipeline.py` — Diagnostics (stationarity, ACF/PACF, breaks)
+
+3. **`src/pipeline/train_pipeline.py`** — Programmatic API
+   - `run_training_pipeline()` — End-to-end training orchestrator
+   - `prepare_data()` — Deprecated; use `run_training_pipeline()` instead
+   - Returns dict with metrics, model path, scaler path
+
+### Model-Loss Alignment
+- **NASALoss** (`src/models/deep_learning/trainer.py`) and **nasa_score()** (`src/evaluation/nasa_score.py`) use identical asymmetric formulas
+  - Ensures training loss and evaluation metric are aligned
+  - Early predictions (d < 0) penalized less; late predictions (d ≥ 0) penalized more
+  - Formula: `exp(-d/13) - 1` for early; `exp(d/10) - 1` for late
+
+### CNN-LSTM Robustness
+- **MaxPool1d uses padding=1** to handle odd sequence lengths gracefully
+  - window_size=29 → floor((29+2-2)/2+1) = 15 timesteps (not 14)
+  - Ensures no silent data loss for non-standard window sizes
+
+### Inference & Dashboard
+- **Prediction pipeline:** `src/pipeline/inference_pipeline.py` → `scripts/inference.py`
+  - Generates prediction CSVs saved to `experiments/predictions/`
+  - Dashboard auto-loads real predictions if CSV exists; falls back to synthetic otherwise
+  - **To show real data in dashboard:** Always run inference before launching dashboard
+
+### Scaler Persistence
+- Fitted scalers saved alongside model checkpoints (joblib format)
+- Critical for consistent test-time preprocessing
+- Recommendation: Always load and apply scaler before inference
+
+### Transfer Learning
+
+**Fine-tuning workflow:**
+- Pre-train on source dataset (e.g., FD001) via `scripts/train.py`
+- Load baseline checkpoint in `compare_transfer_vs_scratch()` from `src.models.transfer_learning.finetune`
+- Fine-tune with partial layer freezing on target dataset (e.g., FD002)
+- Compare performance vs. scratch training
+- Integration test: `tests/test_transfer_learning_e2e.py`
+
+**Design notes:**
+- `src/models/transfer_learning/pretrain.py` — Baseline pre-training utilities
+- `src/models/transfer_learning/finetune.py` — Fine-tuning and comparison
+- `freeze_layers` parameter controls which LSTM layers remain frozen
+
+### Stationarity & Diagnostics (Part 2)
+
+Orchestrated by `scripts/run_part2_pipeline.py` or `run_all.py --skip-part2` to disable.
+
+**Stationarity tests** (`src/analysis/stationarity.py`):
+- Augmented Dickey-Fuller (ADF)
+- KPSS
+- Phillips-Perron (PP)
+- ARCH-LM for heteroskedasticity
+
+**ACF/PACF diagnostics** (`src/evaluation/acf_pacf_analysis.py`):
+- Autocorrelation & partial autocorrelation plots
+- Ljung-Box test for white noise
+- Periodogram for frequency content
+- AR/MA order suggestions
+
+**Structural breaks** (`src/analysis/structural_breaks.py`):
+- CUSUM test on ARIMA residuals
+- Bai-Perron (PELT) breakpoint detection
+- Segmentation and change-point visualization
+
+**Note:** All diagnostics are optional (Part 2 can be skipped via `--skip-part2` in `run_all.py`)
+
+

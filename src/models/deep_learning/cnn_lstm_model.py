@@ -133,7 +133,9 @@ class CNNLSTMModel(nn.Module):
             padding=1,
         )
         self.bn2 = nn.BatchNorm1d(128)
-        self.maxpool = nn.MaxPool1d(kernel_size=2)
+        # MaxPool1d with padding=1 ensures odd-length sequences don't lose timesteps
+        # e.g., seq_len=29 → floor((29+2*1-2)/2+1) = 15 (not 14)
+        self.maxpool = nn.MaxPool1d(kernel_size=2, padding=1)
         self.dropout2 = nn.Dropout(dropout_rate)
 
         # BiLSTM: input_size=128, hidden_size=hidden_dim, bidirectional

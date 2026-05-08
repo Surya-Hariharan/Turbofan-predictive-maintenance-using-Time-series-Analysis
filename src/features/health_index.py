@@ -53,7 +53,7 @@ def compute_health_index_pca(
     df: pd.DataFrame,
     sensor_columns: Optional[List[str]] = None,
     engine_id_col: str = 'engine_id',
-    rul_col: str = 'RUL',
+    rul_col: str = 'rul',
     n_components: int = 1,
     flip_sign_for_degradation: bool = True,
 ) -> HealthIndexResult:
@@ -178,7 +178,7 @@ def compute_health_index_weighted(
     df: pd.DataFrame,
     sensor_columns: Optional[List[str]] = None,
     engine_id_col: str = 'engine_id',
-    rul_col: str = 'RUL',
+    rul_col: str = 'rul',
     weighting_method: str = 'correlation',
     flip_sign_for_degradation: bool = True,
 ) -> HealthIndexResult:
@@ -303,7 +303,7 @@ def validate_health_index(
     df: pd.DataFrame,
     health_index: pd.Series,
     engine_id_col: str = 'engine_id',
-    rul_col: str = 'RUL',
+    rul_col: str = 'rul',
     plot_examples: bool = True,
     save_path: Optional[Union[str, Path]] = None,
 ) -> ValidationMetrics:
