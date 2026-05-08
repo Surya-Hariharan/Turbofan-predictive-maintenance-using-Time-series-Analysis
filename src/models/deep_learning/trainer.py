@@ -42,11 +42,11 @@ class NASALoss(nn.Module):
     RUL prediction requirements: early predictions allow preventive action, but
     late predictions are dangerous.
     
-    For d = y_pred - y_true:
-    - Early (d < 0): penalty = exp(-d/13) - 1 → smaller values penalized less
-      e.g., d=-10 → exp(0.77)-1 ≈ 1.16; d=-1 → exp(0.077)-1 ≈ 0.08
-    - Late (d >= 0): penalty = exp(d/10) - 1 → larger values penalized more
-      e.g., d=10 → exp(1.0)-1 ≈ 1.72; d=1 → exp(0.1)-1 ≈ 0.11
+        For d = y_pred - y_true:
+        - Early (d < 0): penalty = exp(d/13) - 1 → values in (-1, 0)
+            e.g., d=-10 → exp(-0.77)-1 ≈ -0.54; d=-1 → exp(-0.077)-1 ≈ -0.07
+        - Late (d >= 0): penalty = exp(d/10) - 1 → larger values penalized more
+            e.g., d=10 → exp(1.0)-1 ≈ 1.72; d=1 → exp(0.1)-1 ≈ 0.11
     
     This formula is identical to the evaluation nasa_score() function and
     implements the official NASA PCoE asymmetric scoring specification.
@@ -61,7 +61,7 @@ class NASALoss(nn.Module):
         # Apply asymmetric exponential penalty
         loss = torch.where(
             d < 0,
-            torch.exp(-d / self.early_penalty) - 1,
+            torch.exp(d / self.early_penalty) - 1,
             torch.exp(d / self.late_penalty) - 1
         )
         return torch.mean(loss)

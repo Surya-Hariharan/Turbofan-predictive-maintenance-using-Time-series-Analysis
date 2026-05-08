@@ -77,7 +77,7 @@ def compute_health_index_pca(
         Sensor column names. If None, auto-detects columns starting with 'sensor_'
     engine_id_col : str, default='engine_id'
         Engine identifier column
-    rul_col : str, default='RUL'
+    rul_col : str, default='rul'
         RUL column name
     n_components : int, default=1
         Number of PCA components (always 1 for Health Index)
@@ -200,7 +200,7 @@ def compute_health_index_weighted(
         Sensor column names
     engine_id_col : str, default='engine_id'
         Engine identifier column
-    rul_col : str, default='RUL'
+    rul_col : str, default='rul'
         RUL column name
     weighting_method : str, default='correlation'
         Weighting scheme: 'correlation' (RUL-based), 'uniform' (equal weights)
@@ -324,7 +324,7 @@ def validate_health_index(
         Computed health index series
     engine_id_col : str, default='engine_id'
         Engine identifier column
-    rul_col : str, default='RUL'
+    rul_col : str, default='rul'
         RUL column name
     plot_examples : bool, default=True
         If True, plot HI trajectories for 6 example engines
