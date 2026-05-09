@@ -81,3 +81,216 @@ class HealthCheckResponse(BaseModel):
 	model_loaded: bool
 	dataset: str
 	uptime_seconds: float
+
+
+class DashboardKPI(BaseModel):
+	"""Single top-strip KPI tile."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	label: str
+	value: float
+	sub: str
+	color: str
+
+
+class DashboardFleetBuckets(BaseModel):
+	"""Fleet engine counts by regime bucket."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	healthy: int
+	warning: int
+	critical: int
+
+
+class DashboardEngineCard(BaseModel):
+	"""Engine-level card data used in fleet tables and alerts."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	id: str
+	engine_id: int
+	rul: float
+	status: Literal["healthy", "warning", "critical"]
+	trend: float
+
+
+class DashboardSensorCard(BaseModel):
+	"""Sensor health tile payload."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	name: str
+	label: str
+	value: float
+	unit: str
+	trend: Literal["up", "down"]
+	health: Literal["good", "warn", "crit"]
+	gauge: float
+
+
+class DashboardSeriesPoint(BaseModel):
+	"""RUL series point for charting selected engines."""
+
+	model_config = ConfigDict(extra="allow")
+
+	cycle: int
+	ciHigh: float
+	ciLow: float
+
+
+class DashboardMetricCard(BaseModel):
+	"""Model metric with trend sparkline."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	label: str
+	value: float
+	trend: list[float]
+	color: str
+
+
+class DashboardStationarity(BaseModel):
+	"""Stationarity diagnostic summary values."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	adf_pvalue: float
+	kpss_pvalue: float
+	adf_status: Literal["stationary", "non-stationary"]
+	kpss_status: Literal["stationary", "non-stationary", "borderline"]
+	acf_lag: int
+	pacf_lag: int
+
+
+class DashboardModelStat(BaseModel):
+	"""Quick model card values for active model panel."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	trained_on: str
+	split: str
+	params: int
+
+
+class DashboardComparisonItem(BaseModel):
+	"""Model comparison row used by comparison tab."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	name: str
+	rmse: float
+	trend: list[float]
+
+
+class DashboardResidualPoint(BaseModel):
+	"""Residual series value by cycle."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	cycle: int
+	residual: float
+
+
+class DashboardHealthIndexPoint(BaseModel):
+	"""Health index tab series values."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	cycle: int
+	pc1: float
+	pc2: float
+	pc3: float
+
+
+class DashboardRulDistribution(BaseModel):
+	"""RUL distribution summary statistics."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	min: float
+	q1: float
+	median: float
+	q3: float
+	max: float
+
+
+class DashboardOverviewResponse(BaseModel):
+	"""Full dashboard payload consumed by the React frontend."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	timestamp: str
+	dataset: str
+	active_model: str
+	available_models: list[str]
+	refresh_seconds: int
+	last_refresh_age_seconds: float
+	kpis: list[DashboardKPI]
+	fleet_health_score: int
+	fleet_buckets: DashboardFleetBuckets
+	engines: list[DashboardEngineCard]
+	critical_engines: list[DashboardEngineCard]
+	rul_distribution: DashboardRulDistribution
+	rul_series: list[DashboardSeriesPoint]
+	sensor_health: list[DashboardSensorCard]
+	model_metrics: list[DashboardMetricCard]
+	model_stats: DashboardModelStat
+	model_comparison: list[DashboardComparisonItem]
+	stationarity: DashboardStationarity
+	residuals: list[DashboardResidualPoint]
+	health_index: list[DashboardHealthIndexPoint]
+
+
+class DashboardSingleEnginePoint(BaseModel):
+	"""Single-engine RUL point with confidence interval."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	cycle: int
+	rul: float
+	ciHigh: float
+	ciLow: float
+
+
+class DashboardSingleEngineResponse(BaseModel):
+	"""Single-engine drilldown payload."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	dataset: str
+	model: str
+	engine_id: int
+	engine_label: str
+	points: list[DashboardSingleEnginePoint]
+
+
+class DashboardModelComparisonResponse(BaseModel):
+	"""Model-comparison drilldown payload."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	dataset: str
+	items: list[DashboardComparisonItem]
+
+
+class DashboardResidualsResponse(BaseModel):
+	"""Residual-series drilldown payload."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	dataset: str
+	model: str
+	engine_id: int
+	residuals: list[DashboardResidualPoint]
+
+
+class DashboardHealthIndexResponse(BaseModel):
+	"""Health-index drilldown payload."""
+
+	model_config = ConfigDict(extra="forbid")
+
+	dataset: str
+	engine_id: int
+	points: list[DashboardHealthIndexPoint]

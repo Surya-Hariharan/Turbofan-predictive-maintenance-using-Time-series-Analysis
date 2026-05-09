@@ -122,6 +122,73 @@
   .glow-cyan { box-shadow: var(--shadow-glow-cyan); }
   .glow-purple { box-shadow: var(--shadow-glow-purple); }
 
+  .tone-cyan {
+    color: var(--cyan);
+    background: color-mix(in oklab, var(--cyan) 15%, transparent);
+    border: 1px solid color-mix(in oklab, var(--cyan) 40%, transparent);
+  }
+
+  .tone-purple {
+    color: var(--purple);
+    background: color-mix(in oklab, var(--purple) 15%, transparent);
+    border: 1px solid color-mix(in oklab, var(--purple) 40%, transparent);
+  }
+
+  .tone-emerald {
+    color: var(--emerald);
+    background: color-mix(in oklab, var(--emerald) 15%, transparent);
+    border: 1px solid color-mix(in oklab, var(--emerald) 40%, transparent);
+  }
+
+  .tone-warning {
+    color: var(--warning);
+    background: color-mix(in oklab, var(--warning) 15%, transparent);
+    border: 1px solid color-mix(in oklab, var(--warning) 40%, transparent);
+  }
+
+  .tone-danger {
+    color: var(--danger);
+    background: color-mix(in oklab, var(--danger) 15%, transparent);
+    border: 1px solid color-mix(in oklab, var(--danger) 40%, transparent);
+  }
+
+  .health-ring {
+    transition: stroke-dashoffset 1.2s cubic-bezier(0.4, 0, 0.2, 1);
+    filter: drop-shadow(0 0 10px oklch(0.72 0.17 162 / 0.5));
+  }
+
+  .engine-dot-shadow {
+    box-shadow: 0 0 8px currentColor;
+  }
+
+  .gauge-fill {
+    filter: drop-shadow(0 0 8px currentColor);
+  }
+
+  .chart-tooltip {
+    min-width: 160px;
+    padding: 0.75rem 0.875rem;
+    border-radius: 0.75rem;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(20, 25, 50, 0.95);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.65);
+  }
+
+  .chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    align-items: center;
+    justify-content: center;
+    margin-top: 0.5rem;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted-foreground);
+  }
+
   .text-gradient {
     background: var(--gradient-cyan-purple);
     -webkit-background-clip: text;
