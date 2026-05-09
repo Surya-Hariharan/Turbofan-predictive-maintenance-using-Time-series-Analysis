@@ -137,17 +137,17 @@ Turbofan Predictive Maintenance applies **rigorous time-series methodology** com
 │  Time Series Analysis (ADF/KPSS/PP) • Feature Extraction     │
 │  Structural Break Detection (CUSUM/Bai-Perron)               │
 │  Health Index (PCA) • Statistical Aggregation                │
-└──────────────────────┬─────────────────────────────────────────┘
+└──────────────────────┬───────────────────────────────────────┘
                        │
-        ┌──────────────┼──────────────┬──────────────┐
-        │              │              │              │
-        ↓              ↓              ↓              ↓
-┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────┐
-│  BiLSTM      │ │  CNN-LSTM    │ │  Transfer    │ │ SARIMAX  │
-│  Models      │ │  Hybrid      │ │  Learning    │ │   TSA    │
-└──────┬───────┘ └──────┬───────┘ └──────┬───────┘ └─────┬────┘
-       │                │               │              │
-       └────────────────┼───────────────┼──────────────┘
+        ┌──────────────┼────────────────┬──────────────┐
+        │              │                │              │
+        ↓              ↓                ↓              ↓
+┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌─────────┐
+│  BiLSTM      │ │  CNN-LSTM    │ │  Transfer    │ │ SARIMAX │
+│  Models      │ │  Hybrid      │ │  Learning    │ │   TSA   │
+└──────┬───────┘ └──────┬───────┘ └──────┬───────┘ └────┬────┘
+       │                │                │              │
+       └────────────────┼────────────────┼──────────────┘
                         ↓
               ┌──────────────────────┐
               │  Evaluation Metrics  │
@@ -159,13 +159,13 @@ Turbofan Predictive Maintenance applies **rigorous time-series methodology** com
         ┌───────────────┴───────────────┐
         │                               │
         ↓                               ↓
-┌────────────────────┐         ┌──────────────────────┐
-│  PostgreSQL        │         │  Encrypted Storage   │
-│  Database          │         │  (data/models/)      │
-│  • ACID Transactions         │  • Model Weights     │
-│  • Audit Trails              │  • Scalers & Indices │
-│  • Optimization Logs         │  • Results Cache     │
-└────────────────────┘         └──────────────────────┘
+┌──────────────────────┐         ┌──────────────────────┐
+│  PostgreSQL          │         │  Encrypted Storage   │
+│  Database            │         │  (data/models/)      │
+│  • ACID Transactions │         │  • Model Weights     │
+│  • Audit Trails      │         │  • Scalers & Indices │
+│  • Optimization Logs │         │  • Results Cache     │
+└──────────────────────┘         └──────────────────────┘
 ```
 
 **Architecture Layers:**
