@@ -123,6 +123,8 @@ python scripts/train.py --dataset FD001 --model bilstm
 python scripts/predict.py --dataset FD001 --model bilstm
 ```
 
+Training one model on FD001 takes a few minutes without a GPU. Scores differ slightly between computers and PyTorch versions: this run gave a test RMSE of 13.6 on a GPU and 14.3 on a CPU.
+
 | Command | What it does |
 |---|---|
 | `python scripts/benchmark.py --dataset FD001 FD002 FD003 FD004` | Reproduces the results table: all models, 3 seeds |
