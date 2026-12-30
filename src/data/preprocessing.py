@@ -1,284 +1,129 @@
+"""Turn C-MAPSS engines into scaled, fixed-length model inputs."""
+
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Iterable
+from dataclasses import dataclass
+from typing import Any
 
-import joblib
 import numpy as np
 import pandas as pd
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
-from src.models.kalman.kalman_filter import apply_kalman_to_dataframe
+from src.data.ingestion import FEATURES, SETTINGS
 
 
-def add_rul_column(df: pd.DataFrame, max_rul: int = 125) -> pd.DataFrame:
-	"""Create clipped RUL labels from cycle count, per engine.
-	
-	Args:
-		df: DataFrame with engine_id and cycle columns
-		max_rul: Maximum RUL value (default 125 per NASA CMAPSS spec).
-		         Values above this are clipped to focus on degradation phase.
-	
-	Returns:
-		DataFrame with added 'rul' column
-	"""
-	data = df.copy()
-	max_cycle = data.groupby("engine_id")["cycle"].transform("max")
-	data["rul"] = (max_cycle - data["cycle"]).clip(lower=0, upper=max_rul)
-	return data
+class RegimeScaler:
+    """Standardise features separately for each flight condition.
+
+    FD002 and FD004 mix six flight conditions, which move the sensors far more
+    than wear does. With one condition this is an ordinary standard scaler.
+    """
+
+    def __init__(self, n_regimes: int = 1) -> None:
+        self.n_regimes = n_regimes
+
+    def fit(self, df: pd.DataFrame) -> RegimeScaler:
+        settings = df[SETTINGS].to_numpy(dtype=np.float64)
+        kmeans = KMeans(self.n_regimes, n_init=10, random_state=0).fit(settings)
+        self.centers = kmeans.cluster_centers_
+        features = df[FEATURES].to_numpy(dtype=np.float64)
+        scalers = [StandardScaler().fit(features[kmeans.labels_ == k]) for k in range(self.n_regimes)]
+        self.mean = np.stack([scaler.mean_ for scaler in scalers])
+        self.scale = np.stack([scaler.scale_ for scaler in scalers])
+        return self
+
+    def transform(self, data: pd.DataFrame | np.ndarray) -> np.ndarray:
+        """Scale rows given as a table or as an array in ``FEATURES`` order."""
+        if isinstance(data, pd.DataFrame):
+            data = data[FEATURES].to_numpy(dtype=np.float64)
+        distance = np.linalg.norm(data[:, None, : len(SETTINGS)] - self.centers[None], axis=2)
+        regime = distance.argmin(axis=1)
+        return ((data - self.mean[regime]) / self.scale[regime]).astype(np.float32)
 
 
-def detect_constant_sensors(
-	df: pd.DataFrame,
-	sensor_cols: list[str] | None = None,
-	threshold: float = 0.01,
-) -> list[str]:
-	"""Detect sensors with near-zero variance (constant/uninformative).
-	
-	Args:
-		df: DataFrame containing sensor columns
-		sensor_cols: List of sensor column names. If None, auto-detects sensor_N columns.
-		threshold: Standard deviation threshold. Sensors with std < threshold are constant.
-	
-	Returns:
-		List of constant sensor column names
-	"""
-	if sensor_cols is None:
-		sensor_cols = [f"sensor_{i}" for i in range(1, 22)]
-	
-	sensor_std = df[sensor_cols].std()
-	constant_sensors = sensor_std[sensor_std < threshold].index.tolist()
-	return constant_sensors
+class KalmanDenoiser:
+    """Causal random-walk Kalman filter for one engine: it never looks ahead."""
+
+    def __init__(self, process_variance: float, measurement_variance: float) -> None:
+        self.process_variance = process_variance
+        self.measurement_variance = measurement_variance
+        self.estimate: np.ndarray | None = None
+        self.error = 1.0
+
+    def update(self, row: np.ndarray) -> np.ndarray:
+        """Filter the next cycle."""
+        if self.estimate is None:
+            self.estimate = row.astype(np.float64)
+        error = self.error + self.process_variance
+        gain = error / (error + self.measurement_variance)
+        self.estimate = self.estimate + gain * (row - self.estimate)
+        self.error = (1 - gain) * error
+        return self.estimate.astype(np.float32)
+
+    @classmethod
+    def from_settings(cls, settings: dict[str, Any]) -> KalmanDenoiser | None:
+        """Build a filter from the ``data.kalman`` settings, or None if disabled."""
+        if not settings["enabled"]:
+            return None
+        return cls(settings["process_variance"], settings["measurement_variance"])
 
 
-def remove_constant_sensors(
-	df: pd.DataFrame,
-	dropped_sensors: list[str],
-) -> pd.DataFrame:
-	"""Remove constant sensor columns from DataFrame.
-	
-	Args:
-		df: DataFrame with sensor columns
-		dropped_sensors: List of sensor column names to drop
-	
-	Returns:
-		DataFrame with constant sensors removed
-	"""
-	return df.drop(columns=dropped_sensors, errors='ignore')
+def denoise(features: np.ndarray, kalman: dict[str, Any]) -> np.ndarray:
+    """Filter one engine's scaled features if the settings ask for it."""
+    denoiser = KalmanDenoiser.from_settings(kalman)
+    if denoiser is None:
+        return features
+    return np.stack([denoiser.update(row) for row in features])
 
 
-def select_feature_columns(df: pd.DataFrame) -> list[str]:
-	"""Return operating settings + sensor features used by the baseline model."""
-	return [
-		*[f"op_setting_{i}" for i in range(1, 4)],
-		*[f"sensor_{i}" for i in range(1, 22)],
-	]
+def make_windows(features: np.ndarray, window_size: int, pad: bool = False) -> np.ndarray:
+    """Sliding windows over one engine, shaped (windows, window_size, features).
+
+    With ``pad`` the first cycle is repeated in front, giving one window per
+    cycle, so that engines shorter than a window can still be predicted.
+    """
+    if pad:
+        features = np.concatenate([np.repeat(features[:1], window_size - 1, axis=0), features])
+    if len(features) < window_size:
+        return np.empty((0, window_size, features.shape[1]), dtype=np.float32)
+    return np.lib.stride_tricks.sliding_window_view(features, window_size, axis=0).transpose(0, 2, 1)
 
 
-def handle_missing_values(
-	df: pd.DataFrame,
-	group_col: str = "engine_id",
-	interpolation_gap_limit: int = 5,
-) -> tuple[pd.DataFrame, dict[str, int]]:
-	"""Handle missing values with forward-fill, interpolation, and imputation flags.
-
-	Strategy:
-	1. Forward-fill within each engine trajectory
-	2. Linear interpolation for remaining gaps (up to interpolation_gap_limit cycles)
-	3. Add binary indicator columns (sensor_N_imputed = 1 where value was imputed)
-	   so models can discount imputed observations.
-
-	Args:
-		df: DataFrame with potential missing values
-		group_col: Column to group by (default: engine_id)
-		interpolation_gap_limit: Max gap size for linear interpolation (default: 5)
-
-	Returns:
-		Tuple of (processed_dataframe, imputation_metadata_dict)
-	"""
-	data = df.copy()
-	imputation_metadata = {}
-
-	numeric_cols = data.select_dtypes(include=[np.number]).columns.tolist()
-	exclude_cols = [group_col, 'cycle', 'rul'] if 'rul' in data.columns else [group_col, 'cycle']
-	impute_cols = [col for col in numeric_cols if col not in exclude_cols]
-
-	for col in impute_cols:
-		# Capture original NaN positions BEFORE any filling
-		original_na_mask = data[col].isna()
-		original_na_count = int(original_na_mask.sum())
-
-		if original_na_count == 0:
-			continue
-
-		# Step 1: forward-fill within each engine trajectory (pandas 2.x compatible)
-		data[col] = data.groupby(group_col)[col].transform(lambda x: x.ffill())
-
-		# Step 2: linear interpolation for gaps that survived forward-fill
-		data[col] = (
-			data.groupby(group_col, group_keys=False)[col]
-			.apply(lambda x: x.interpolate(method='linear', limit=interpolation_gap_limit))
-		)
-
-		# Step 3: add binary imputation indicator based on ORIGINAL missing positions
-		data[f"{col}_imputed"] = original_na_mask.astype(int)
-		imputation_metadata[col] = original_na_count
-
-	return data, imputation_metadata
+def split_engines(df: pd.DataFrame, val_ratio: float, seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split by engine, so no engine is in both training and validation."""
+    engines = np.random.default_rng(seed).permutation(np.sort(df["engine_id"].unique()))
+    is_val = df["engine_id"].isin(engines[: max(1, int(len(engines) * val_ratio))])
+    return df[~is_val], df[is_val]
 
 
-def segment_operating_regimes(
-	df: pd.DataFrame,
-	n_regimes: int = 6,
-	random_state: int = 42,
-) -> tuple[pd.DataFrame, KMeans | None]:
-	"""Segment data by operating regimes using K-Means clustering.
-	
-	Critical for FD002/FD004 which have 6 operating conditions.
-	FD001/FD003 have 1 condition → no clustering needed (returns None).
-	
-	Args:
-		df: DataFrame with op_setting_1, op_setting_2, op_setting_3 columns
-		n_regimes: Number of operating regimes (default: 6 for FD002/FD004)
-		random_state: Random seed for reproducibility
-	
-	Returns:
-		Tuple of (dataframe_with_regime_column, fitted_kmeans_model_or_none)
-	"""
-	data = df.copy()
-	op_setting_cols = ['op_setting_1', 'op_setting_2', 'op_setting_3']
-	
-	# Check if operating settings vary (multi-regime dataset)
-	variance = df[op_setting_cols].std().sum()
-	
-	if variance < 0.01:
-		# Single operating condition (FD001/FD003) - no clustering needed
-		data['op_regime'] = 0
-		return data, None
-	
-	# Multi-regime dataset (FD002/FD004) - apply clustering
-	kmeans = KMeans(n_clusters=n_regimes, random_state=random_state, n_init=10)
-	data['op_regime'] = kmeans.fit_predict(df[op_setting_cols])
-	
-	return data, kmeans
+@dataclass
+class TrainingData:
+    """Model inputs, and the scaler fitted on the training engines only."""
+
+    X_train: np.ndarray
+    y_train: np.ndarray
+    X_val: np.ndarray
+    y_val: np.ndarray
+    scaler: RegimeScaler
 
 
-def scale_features(
-	df: pd.DataFrame,
-	feature_columns: Iterable[str],
-	scaler: StandardScaler | None = None,
-	save_path: str | Path | None = None,
-) -> tuple[pd.DataFrame, StandardScaler]:
-	"""Scale selected feature columns with a StandardScaler.
-	
-	Args:
-		df: DataFrame with features to scale
-		feature_columns: Columns to scale
-		scaler: Pre-fitted scaler (if None, fits new scaler)
-		save_path: Optional path to save fitted scaler with joblib
-	
-	Returns:
-		Tuple of (scaled_dataframe, fitted_scaler)
-	"""
-	data = df.copy()
-	cols = list(feature_columns)
+def prepare_training_data(df: pd.DataFrame, n_regimes: int, data_config: dict[str, Any], seed: int) -> TrainingData:
+    """Split engines, fit the scaler on the training part, and build windows."""
+    train_df, val_df = split_engines(df, data_config["val_ratio"], seed)
+    scaler = RegimeScaler(n_regimes).fit(train_df)
+    window_size = data_config["window_size"]
 
-	if scaler is None:
-		scaler = StandardScaler()
-		data[cols] = scaler.fit_transform(data[cols])
-	else:
-		data[cols] = scaler.transform(data[cols])
-	
-	# Persist scaler if path provided
-	if save_path is not None:
-		save_path = Path(save_path)
-		save_path.parent.mkdir(parents=True, exist_ok=True)
-		joblib.dump(scaler, save_path)
+    def windows(part: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
+        inputs, targets = [], []
+        for _, engine in part.groupby("engine_id"):
+            features = denoise(scaler.transform(engine), data_config["kalman"])
+            inputs.append(make_windows(features, window_size))
+            targets.append(engine["rul"].to_numpy(dtype=np.float32)[window_size - 1 :])
+        return np.concatenate(inputs), np.concatenate(targets)
 
-	return data, scaler
-
-
-def load_scaler(path: str | Path) -> StandardScaler:
-	"""Load a previously saved StandardScaler from disk.
-	
-	Args:
-		path: Path to saved scaler file
-	
-	Returns:
-		Loaded StandardScaler object
-	"""
-	return joblib.load(path)
-
-
-def scale_features_by_regime(
-	df: pd.DataFrame,
-	feature_columns: Iterable[str],
-	regime_col: str = 'op_regime',
-	scaler_dict: dict[int, StandardScaler] | None = None,
-	save_dir: str | Path | None = None,
-) -> tuple[pd.DataFrame, dict[int, StandardScaler]]:
-	"""Scale features separately per operating regime cluster.
-	
-	Critical for FD002/FD004 to avoid treating operating condition shifts
-	as artificial sensor trends (corrupts stationarity tests and ARIMA fits).
-	
-	Args:
-		df: DataFrame with regime labels and features
-		feature_columns: Feature columns to scale
-		regime_col: Column containing regime labels (default: 'op_regime')
-		scaler_dict: Pre-fitted scalers per regime {regime_id: scaler}
-		save_dir: Optional directory to save all scalers
-	
-	Returns:
-		Tuple of (scaled_dataframe, scaler_dict_per_regime)
-	"""
-	data = df.copy()
-	cols = list(feature_columns)
-	
-	if scaler_dict is None:
-		scaler_dict = {}
-	
-	regimes = df[regime_col].unique()
-	
-	for regime in regimes:
-		regime_mask = data[regime_col] == regime
-		
-		if regime not in scaler_dict:
-			# Fit new scaler for this regime
-			scaler = StandardScaler()
-			data.loc[regime_mask, cols] = scaler.fit_transform(
-				data.loc[regime_mask, cols]
-			)
-			scaler_dict[regime] = scaler
-		else:
-			# Use existing scaler
-			scaler = scaler_dict[regime]
-			data.loc[regime_mask, cols] = scaler.transform(
-				data.loc[regime_mask, cols]
-			)
-		
-		# Save scaler if directory provided
-		if save_dir is not None:
-			save_path = Path(save_dir) / f"scaler_regime_{regime}.pkl"
-			save_path.parent.mkdir(parents=True, exist_ok=True)
-			joblib.dump(scaler, save_path)
-	
-	return data, scaler_dict
-
-
-def apply_kalman_denoising(
-	df: pd.DataFrame,
-	feature_columns: Iterable[str],
-	process_variance: float = 1e-5,
-	measurement_variance: float = 1e-2,
-) -> pd.DataFrame:
-	"""Apply Kalman denoising over selected features for each engine trajectory."""
-	return apply_kalman_to_dataframe(
-		df,
-		columns=list(feature_columns),
-		group_column="engine_id",
-		process_variance=process_variance,
-		measurement_variance=measurement_variance,
-	)
-
+    X_train, y_train = windows(train_df)
+    X_val, y_val = windows(val_df)
+    if not len(X_train) or not len(X_val):
+        raise ValueError(f"No engine has {window_size} cycles, so there is nothing to train on")
+    return TrainingData(X_train, y_train, X_val, y_val, scaler)

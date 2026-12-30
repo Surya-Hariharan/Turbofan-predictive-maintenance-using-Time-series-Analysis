@@ -1,295 +1,134 @@
-"""Pydantic schemas for the RUL serving API."""
+"""Request and response bodies of the API."""
 
 from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
+from src.data.ingestion import FEATURES
 
-class SensorReading(BaseModel):
-	"""Single CMAPSS sensor reading payload."""
+Dataset = Literal["FD001", "FD002", "FD003", "FD004"]
+ModelType = Literal["bilstm", "cnn_lstm"]
+Status = Literal["healthy", "warning", "critical"]
 
-	model_config = ConfigDict(extra="forbid")
+SensorReading = create_model(
+    "SensorReading",
+    __config__=ConfigDict(extra="forbid", allow_inf_nan=False),
+    __doc__="One cycle of one engine: three operating settings and 21 sensors.",
+    engine_id=(int, Field(ge=1)),
+    cycle=(int, Field(ge=1)),
+    **{name: (float, ...) for name in FEATURES},
+)
 
-	engine_id: int = Field(..., ge=1)
-	cycle: int = Field(..., ge=1)
-	op_setting_1: float
-	op_setting_2: float
-	op_setting_3: float
-	sensor_1: float
-	sensor_2: float
-	sensor_3: float
-	sensor_4: float
-	sensor_5: float
-	sensor_6: float
-	sensor_7: float
-	sensor_8: float
-	sensor_9: float
-	sensor_10: float
-	sensor_11: float
-	sensor_12: float
-	sensor_13: float
-	sensor_14: float
-	sensor_15: float
-	sensor_16: float
-	sensor_17: float
-	sensor_18: float
-	sensor_19: float
-	sensor_20: float
-	sensor_21: float
 
+class Prediction(BaseModel):
+    """Predicted RUL. ``low`` and ``high`` come from the model's validation errors."""
 
-class RULPrediction(BaseModel):
-	"""Single-engine RUL prediction output."""
+    engine_id: int
+    cycle: int
+    rul: float
+    low: float
+    high: float
+    status: Status
 
-	model_config = ConfigDict(extra="forbid")
 
-	engine_id: int
-	cycle: int
-	rul_predicted: float
-	confidence_interval_95: tuple[float, float]
-	regime: Literal["healthy", "degrading", "critical"]
-	model_used: str
+class PredictionRequest(BaseModel):
+    """Readings in cycle order. A reading with cycle 1 starts an engine afresh."""
 
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
-class BatchPredictionRequest(BaseModel):
-	"""Batch prediction request payload."""
+    dataset: Dataset = "FD001"
+    model: ModelType = "bilstm"
+    readings: list[SensorReading] = Field(min_length=1, max_length=1000)
 
-	model_config = ConfigDict(extra="forbid")
 
-	readings: list[SensorReading] = Field(default_factory=list)
-	model_name: str
+class Health(BaseModel):
+    status: Literal["ok"]
+    models_available: int
 
 
-class BatchPredictionResponse(BaseModel):
-	"""Batch prediction response payload."""
+class ModelInfo(BaseModel):
+    """Facts recorded in a checkpoint."""
 
-	model_config = ConfigDict(extra="forbid")
+    dataset: Dataset
+    model: ModelType
+    parameters: int
+    window_size: int
+    max_rul: int
+    seed: int
+    trained_at: str
+    interval: float
+    error_band: float
 
-	predictions: list[RULPrediction]
-	request_id: str
-	processing_time_ms: float
 
+class Metrics(BaseModel):
+    rmse: float
+    mae: float
+    r2: float
+    nasa: float
 
-class HealthCheckResponse(BaseModel):
-	"""Health probe response payload."""
 
-	model_config = ConfigDict(extra="forbid")
+class LeaderboardRow(BaseModel):
+    """Test RMSE against capped RUL, averaged over the benchmark seeds."""
 
-	status: str
-	model_loaded: bool
-	dataset: str
-	uptime_seconds: float
+    name: str
+    rmse_mean: float
+    rmse_std: float | None
 
 
-class DashboardKPI(BaseModel):
-	"""Single top-strip KPI tile."""
+class EngineSummary(BaseModel):
+    """State of a test engine at its last recorded cycle."""
 
-	model_config = ConfigDict(extra="forbid")
+    engine_id: int
+    cycle: int
+    rul: float
+    rul_true: float
+    status: Status
 
-	label: str
-	value: float | None
-	sub: str
-	color: str
 
+class Overview(BaseModel):
+    """The whole test fleet for one model."""
 
-class DashboardFleetBuckets(BaseModel):
-	"""Fleet engine counts by regime bucket."""
+    model_info: ModelInfo
+    predictions_age_seconds: float
+    outdated: bool = Field(description="The model was retrained after these predictions were made")
+    average_rul: float
+    counts: dict[Status, int]
+    metrics: Metrics
+    leaderboard: list[LeaderboardRow]
+    engines: list[EngineSummary]
 
-	model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(protected_namespaces=())
 
-	healthy: int
-	warning: int
-	critical: int
 
+class EnginePoint(BaseModel):
+    cycle: int
+    rul: float
+    low: float
+    high: float
+    rul_true: float
+    health_index: float
 
-class DashboardEngineCard(BaseModel):
-	"""Engine-level card data used in fleet tables and alerts."""
 
-	model_config = ConfigDict(extra="forbid")
+class SensorSummary(BaseModel):
+    """Latest value, and the shift since the engine's first cycles in standard deviations."""
 
-	id: str
-	engine_id: int
-	rul: float
-	status: Literal["healthy", "warning", "critical"]
-	trend: float | None
+    name: str
+    label: str
+    unit: str
+    value: float
+    drift: float
 
 
-class DashboardSensorCard(BaseModel):
-	"""Sensor health tile payload."""
+class Stationarity(BaseModel):
+    adf_p: float
+    kpss_p: float
+    verdict: Literal["stationary", "non-stationary", "unclear"]
 
-	model_config = ConfigDict(extra="forbid")
 
-	name: str
-	label: str
-	value: float
-	unit: str
-	trend: Literal["up", "down"]
-	health: Literal["good", "warn", "crit"]
-	gauge: float
-
-
-class DashboardSeriesPoint(BaseModel):
-	"""RUL series point for charting selected engines."""
-
-	model_config = ConfigDict(extra="allow")
-
-	cycle: int
-	ciHigh: float | None
-	ciLow: float | None
-
-
-class DashboardMetricCard(BaseModel):
-	"""Model metric with trend sparkline."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	label: str
-	value: float | None
-	trend: list[float]
-	color: str
-
-
-class DashboardStationarity(BaseModel):
-	"""Stationarity diagnostics. A field is None when it could not be computed."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	adf_pvalue: float | None = None
-	kpss_pvalue: float | None = None
-	adf_status: Literal["stationary", "non-stationary"] | None = None
-	kpss_status: Literal["stationary", "non-stationary", "borderline"] | None = None
-	acf_lag: int | None = None
-	pacf_lag: int | None = None
-
-
-class DashboardModelStat(BaseModel):
-	"""Active model details from its checkpoint. None when there is no checkpoint."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	trained_on: str | None
-	split: str | None
-	params: int | None
-
-
-class DashboardComparisonItem(BaseModel):
-	"""Model comparison row used by comparison tab."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	name: str
-	rmse: float
-
-
-class DashboardResidualPoint(BaseModel):
-	"""Residual series value by cycle."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	cycle: int
-	residual: float
-
-
-class DashboardHealthIndexPoint(BaseModel):
-	"""Health index tab series values."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	cycle: int
-	pc1: float
-	pc2: float
-	pc3: float
-
-
-class DashboardRulDistribution(BaseModel):
-	"""RUL distribution summary statistics."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	min: float
-	q1: float
-	median: float
-	q3: float
-	max: float
-
-
-class DashboardOverviewResponse(BaseModel):
-	"""Full dashboard payload consumed by the React frontend."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	timestamp: str
-	dataset: str
-	active_model: str
-	available_models: list[str]
-	refresh_seconds: int
-	predictions_age_seconds: float
-	kpis: list[DashboardKPI]
-	fleet_health_score: int
-	fleet_buckets: DashboardFleetBuckets
-	engines: list[DashboardEngineCard]
-	critical_engines: list[DashboardEngineCard]
-	rul_distribution: DashboardRulDistribution
-	rul_series: list[DashboardSeriesPoint]
-	sensor_health: list[DashboardSensorCard]
-	model_metrics: list[DashboardMetricCard]
-	model_stats: DashboardModelStat
-	model_comparison: list[DashboardComparisonItem]
-	stationarity: DashboardStationarity
-	residuals: list[DashboardResidualPoint]
-	health_index: list[DashboardHealthIndexPoint]
-
-
-class DashboardSingleEnginePoint(BaseModel):
-	"""Single-engine RUL point with confidence interval."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	cycle: int
-	rul: float
-	ciHigh: float
-	ciLow: float
-
-
-class DashboardSingleEngineResponse(BaseModel):
-	"""Single-engine drilldown payload."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	dataset: str
-	model: str
-	engine_id: int
-	engine_label: str
-	points: list[DashboardSingleEnginePoint]
-
-
-class DashboardModelComparisonResponse(BaseModel):
-	"""Model-comparison drilldown payload."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	dataset: str
-	items: list[DashboardComparisonItem]
-
-
-class DashboardResidualsResponse(BaseModel):
-	"""Residual-series drilldown payload."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	dataset: str
-	model: str
-	engine_id: int
-	residuals: list[DashboardResidualPoint]
-
-
-class DashboardHealthIndexResponse(BaseModel):
-	"""Health-index drilldown payload."""
-
-	model_config = ConfigDict(extra="forbid")
-
-	dataset: str
-	engine_id: int
-	points: list[DashboardHealthIndexPoint]
+class EngineDetail(BaseModel):
+    engine_id: int
+    points: list[EnginePoint]
+    sensors: list[SensorSummary]
+    stationarity: Stationarity | None

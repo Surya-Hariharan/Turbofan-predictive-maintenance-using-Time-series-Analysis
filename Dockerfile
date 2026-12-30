@@ -1,32 +1,24 @@
-# Use official Python base image
-FROM python:3.10-slim
+# Runs the API. Models and results are mounted by docker-compose.yml.
+FROM python:3.12-slim
 
-# Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app
+    PYTHONUNBUFFERED=1
 
-# Set working directory
 WORKDIR /app
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    curl \
-    && rm -rf /var/lib/apt/lists/*
-
-# Copy requirements and install dependencies
+# The CPU build of PyTorch is enough to serve predictions and is far smaller.
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir "torch>=2.6" --index-url https://download.pytorch.org/whl/cpu \
+    && pip install --no-cache-dir -r requirements.txt
 
-# Copy the rest of the application code
-COPY . .
+COPY configs configs
+COPY src src
 
-# Create necessary directories for persistence
-RUN mkdir -p data models logs experiments mlruns
+RUN useradd --create-home appuser
+USER appuser
 
-# Expose ports for Dashboard (8050) and API (8000)
-EXPOSE 8050 8000
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
 
-# Default command (can be overridden in docker-compose)
-CMD ["python", "scripts/test_integration.py"]
+CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

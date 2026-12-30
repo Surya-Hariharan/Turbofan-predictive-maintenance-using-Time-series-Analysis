@@ -1,791 +1,252 @@
-# 🚀 Turbofan Predictive Maintenance — Time Series Analysis
+<div align="center">
 
-**Remaining Useful Life (RUL) Forecasting for NASA CMAPSS Engines with Deep Learning**  
-*ML Project with BiLSTM/CNN-LSTM Models, Stationarity Analysis & Interactive Dashboard*
+# ✈️ Turbofan Remaining Useful Life
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue)
-![PyTorch](https://img.shields.io/badge/PyTorch-2.2+-red)
-![Time%20Series](https://img.shields.io/badge/Time%20Series-Analysis-orange)
-![Deep%20Learning](https://img.shields.io/badge/Deep%20Learning-BiLSTM-blueviolet)
-![NASA%20CMAPSS](https://img.shields.io/badge/NASA-CMAPSS-black)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue)
-![React](https://img.shields.io/badge/React-19-61DAFB)
-![Plotly](https://img.shields.io/badge/Plotly-Dash-darkblue)
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Status](https://img.shields.io/badge/Status-Prototype-lightgrey)
+**How many flights does this engine have left?**<br>
+Deep learning on NASA's C-MAPSS engine data, with a secured API and an interactive dashboard.
 
----
+![Python-3.11%2B](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![PyTorch-2.6%2B](https://img.shields.io/badge/PyTorch-2.6%2B-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)
+![FastAPI-API](https://img.shields.io/badge/FastAPI-API-009688?style=flat-square&logo=fastapi&logoColor=white)
+![React-19](https://img.shields.io/badge/React-19-087EA4?style=flat-square&logo=react&logoColor=white)
+![Data-NASA C--MAPSS](https://img.shields.io/badge/Data-NASA_C--MAPSS-0B3D91?style=flat-square&logo=nasa&logoColor=white)
+![Status-Prototype](https://img.shields.io/badge/Status-Prototype-F47230?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/License-MIT-008A17?style=flat-square)](LICENSE)
 
-## 📜 Mission Statement
+[Results](#-results) · [Quick start](#-quick-start) · [How it works](#%EF%B8%8F-how-it-works) · [Dashboard and API](#%EF%B8%8F-dashboard-and-api) · [Limitations](#%EF%B8%8F-limitations)
 
-**Turbofan Predictive Maintenance** predicts the **Remaining Useful Life (RUL)** of aircraft engines, in operating cycles, from the simulated NASA CMAPSS dataset. It combines time-series diagnostics with BiLSTM and CNN-LSTM models.
+<img src="results/figures/dashboard.png" width="820" alt="Dashboard with fleet totals, an engine list, and predicted against true RUL for one engine">
 
-> **Project status: prototype.** This README does not list accuracy, cost or speed figures, because none have been measured with a reproducible evaluation yet. PostgreSQL, JWT, rate limiting, MLflow tracking, SHAP and Kubernetes appear below as part of the intended design, but they are **not implemented**.
+</div>
 
-**Key Capabilities:**
-- 🎯 **Multi-Stage RUL Forecasting**: Stationarity testing → Feature engineering → Deep learning → Evaluation
-- 📊 **Advanced Time Series Analysis**: ADF/KPSS/Phillips-Perron tests, ACF/PACF, structural break detection
-- 🧠 **Deep Learning**: BiLSTM, CNN-LSTM, Transfer Learning with NASA asymmetric loss scoring
-- 🔍 **Real-Time Diagnostics**: 26+ sensors monitored, Health Index (PCA) tracking, residual analysis
-- 📈 **Interactive Dashboard**: Plotly Dash with 60-second polling, live metrics, fleet overview
-- 🗄️ **ACID Database**: PostgreSQL with comprehensive audit trails and decision support
-- 🚀 **Serving**: REST API with API-key authentication
+## 🎯 Results
 
----
+Both networks cut the test error of a linear model by 27% to 36%. Neither network is clearly better than the other.
 
-## 💡 Platform Overview
+**Test RMSE in cycles, lower is better** (mean ± standard deviation over 3 seeds)
 
-### The Challenge
-Commercial aircraft experience **stochastic degradation** across 26+ sensors with non-linear patterns. Traditional maintenance schedules miss critical degradation signals, leading to:
-- ❌ Unexpected engine failures and operational disruptions
-- ❌ Premature component replacement (unnecessary CAPEX)
-- ❌ Inefficient resource allocation across fleet operations
-- ❌ Safety risks and regulatory compliance penalties
+| Model | FD001 | FD002 | FD003 | FD004 |
+|---|:---:|:---:|:---:|:---:|
+| **BiLSTM + attention** | **14.3 ± 0.6** | **14.4 ± 0.2** | 15.3 ± 0.7 | 15.7 ± 0.4 |
+| **CNN-LSTM + attention** | 14.5 ± 0.9 | 15.3 ± 0.8 | **14.7 ± 0.6** | **15.4 ± 0.5** |
+| Ridge regression | 20.8 ± 0.1 | 21.0 ± 0.0 | 21.2 ± 0.6 | 23.9 ± 0.2 |
+| Constant guess | 42.0 ± 0.2 | 45.0 ± 0.1 | 43.7 ± 0.4 | 45.6 ± 0.1 |
 
-### The Solution
-Turbofan Predictive Maintenance applies **rigorous time-series methodology** combined with **deep learning** to:
-- ✅ **Predict RUL** in operating cycles
-- ✅ **Detect stationarity violations** indicating degradation onset
-- ✅ **Identify structural breaks** marking regime transitions
-- ✅ **Quantify sensor health** through PCA-based Health Index
-- ✅ **Compare models** with NASA asymmetric scoring function
-- ✅ **Enable transfer learning** across engine operating conditions
+![Test RMSE of each model on each dataset](results/figures/model_comparison.png)
 
-### Why It Matters
-**What RUL prediction aims to support:**
-- 🛫 **Planning**: Schedule maintenance before a predicted failure
-- 💰 **Cost Reduction**: Fewer unscheduled maintenance events
-- 🔧 **Resource Optimization**: Right-size maintenance crews and spare parts inventory
-- 📋 **Regulatory Compliance**: Generate evidence-based maintenance documentation
-- 🌍 **Safety**: Prevent catastrophic failures through early warning systems
+> [!NOTE]
+> These are the official test engines, which training never sees. Each engine counts once, at its last recorded cycle, and true RUL is capped at 125 cycles as in training. The seeds were fixed in advance and none was dropped.
 
----
+<details>
+<summary><b>📋 MAE, R², NASA score and uncapped RMSE</b></summary>
 
-## ⚙️ Core Features
+| Dataset | Model | MAE | R² | NASA score | RMSE, uncapped |
+|---|---|:---:|:---:|:---:|:---:|
+| FD001 | BiLSTM | 10.1 ± 0.5 | 0.87 ± 0.01 | 414 ± 75 | 15.3 ± 0.6 |
+| FD001 | CNN-LSTM | 10.6 ± 0.7 | 0.87 ± 0.02 | 437 ± 136 | 15.8 ± 0.8 |
+| FD001 | Ridge regression | 16.5 ± 0.1 | 0.73 ± 0.00 | 1,214 ± 51 | 21.8 ± 0.0 |
+| FD002 | BiLSTM | 10.8 ± 0.3 | 0.89 ± 0.00 | 1,144 ± 112 | 27.4 ± 0.6 |
+| FD002 | CNN-LSTM | 11.2 ± 0.3 | 0.87 ± 0.01 | 1,110 ± 106 | 28.2 ± 0.8 |
+| FD002 | Ridge regression | 17.1 ± 0.0 | 0.76 ± 0.00 | 3,008 ± 43 | 32.3 ± 0.0 |
+| FD003 | BiLSTM | 10.4 ± 0.3 | 0.85 ± 0.01 | 822 ± 268 | 16.6 ± 0.6 |
+| FD003 | CNN-LSTM | 9.7 ± 0.6 | 0.86 ± 0.01 | 542 ± 86 | 16.0 ± 0.5 |
+| FD003 | Ridge regression | 16.9 ± 0.7 | 0.71 ± 0.02 | 1,555 ± 107 | 22.4 ± 0.5 |
+| FD004 | BiLSTM | 11.0 ± 0.4 | 0.87 ± 0.01 | 1,571 ± 156 | 27.3 ± 0.0 |
+| FD004 | CNN-LSTM | 10.7 ± 0.3 | 0.87 ± 0.01 | 1,326 ± 89 | 27.1 ± 0.5 |
+| FD004 | Ridge regression | 19.3 ± 0.2 | 0.69 ± 0.00 | 4,333 ± 320 | 34.1 ± 0.2 |
 
-### 🔬 **Advanced Time Series Analysis**
-- **Stationarity Testing**: ADF, KPSS, Phillips-Perron tests with trend/seasonal decomposition
-- **ACF/PACF Analysis**: Autocorrelation functions identify AR/MA orders for time series models
-- **Structural Break Detection**: CUSUM + Bai-Perron algorithms pinpoint regime transitions
-- **Periodogram Analysis**: Identify dominant frequencies in sensor signals
-- **ARCH-LM Testing**: Conditional heteroskedasticity detection for volatility modeling
-- **Ljung-Box Tests**: White noise hypothesis testing for residual validation
+The NASA score punishes late predictions more than early ones. It is a sum over engines, so compare it only within a dataset. "Uncapped" uses NASA's RUL values as published. It is much worse on FD002 and FD004, where many engines have more than 125 cycles left. Every run is in [`results/`](results).
 
-### 🧠 **Deep Learning Models**
-- **BiLSTM Architecture**: Bidirectional context capture for sequence understanding
-- **CNN-LSTM Hybrid**: Convolutional feature extraction + LSTM temporal modeling
-- **Transfer Learning**: Pre-train on FD001, fine-tune on FD002/FD003/FD004
-- **Attention Mechanisms**: Focus on critical time steps and sensors
-- **Ensemble Methods**: Stack multiple models for robust predictions
-- **NASA Asymmetric Loss**: Custom scoring function penalizing early/late predictions
+</details>
 
-### 🎯 **Feature Engineering**
-- **Health Index (PCA)**: Principal component analysis reduces 26 sensors → 3-5 interpretable components
-- **Statistical Features**: RMS, entropy, skewness, kurtosis, percentiles
-- **Wavelet Transforms**: Extract multi-resolution frequency patterns
-- **Rolling Statistics**: Moving windows capture degradation dynamics
-- **Sensor Interactions**: Cross-correlation and mutual information between sensors
-- **Domain Knowledge**: Thermodynamic and mechanical relationships encoded
+<details>
+<summary><b>🔍 Predictions for every test engine</b></summary>
 
-### 📊 **Real-Time Dashboard**
-- **Fleet Overview**: KPI cards showing health distribution, critical engines, RUL trends
-- **Engine Deep Dive**: Per-engine diagnostics with sensor trends and degradation curves
-- **Model Comparison**: BiLSTM vs CNN-LSTM vs SARIMAX performance ranking
-- **Stationarity Metrics**: Live ACF/PACF plots and structural break visualization
-- **Health Index Breakdown**: PCA components with contribution analysis
-- **Admin Dashboard**: MITM detection alerts, user management, audit trails
-- **60-Second Polling**: Real-time updates without WebSocket overhead
+![Predicted against true RUL for all test engines](results/figures/predicted_vs_true.png)
 
-### 🐳 **Architecture**
-- **FastAPI Backend**: High-performance REST API with automatic OpenAPI docs
-- **Flask Alternative**: Lightweight WSGI option for resource-constrained environments
-- **PostgreSQL Database**: ACID transactions, row-level locking, WAL-based durability
-- **Docker Support**: Containerized deployment with compose orchestration
-- **Kubernetes Ready**: StatefulSet deployment manifests for orchestration
-- **Comprehensive Monitoring**: MLflow experiment tracking, structured logging, audit trails
+BiLSTM, seed 42. Predictions are closest near failure, which is when they matter most.
 
----
+</details>
 
-## 🏗 System Architecture
+<details>
+<summary><b>📉 Predictions over an engine's life</b></summary>
 
-**Turbofan employs a 6-layer intelligent analytics architecture:**
+![Predicted and true RUL over time for three engines](results/figures/engine_trajectories.png)
 
-```
-┌────────────────────────────────────────────────────────────────┐
-│         React + Plotly Dash Interactive Dashboard              │
-│    • Fleet Overview  • Engine Deep Dive  • Model Comparison    │
-│    • Admin Dashboard • Real-time Alerts  • Security Monitoring │
-└──────────────────────┬─────────────────────────────────────────┘
-                       │ REST/HTTP + WebSocket polling
-                       ↓
-┌────────────────────────────────────────────────────────────────┐
-│      FastAPI/Flask REST Backend (Port 8000 & 8050)             │
-│    • Session Management  • Model Inference  • Data APIs        │
-│    • Rate Limiting  • CORS Security  • JWT Authentication      │
-└──────────────────────┬─────────────────────────────────────────┘
-                       │
-        ┌──────────────┼──────────────┬──────────────┐
-        │              │              │              │
-        ↓              ↓              ↓              ↓
-┌──────────────┐ ┌──────────────┐ ┌──────────┐ ┌──────────────┐
-│   Analysis   │ │   Feature    │ │  Model   │ │  Evaluation  │
-│   Engine     │ │  Engineering │ │Training  │ │   & Scoring  │
-└──────┬───────┘ └──────┬───────┘ └─────┬────┘ └──────┬───────┘
-       │                │               │              │
-       ↓                ↓               ↓              ↓
-┌──────────────────────────────────────────────────────────────┐
-│  Time Series Analysis (ADF/KPSS/PP) • Feature Extraction     │
-│  Structural Break Detection (CUSUM/Bai-Perron)               │
-│  Health Index (PCA) • Statistical Aggregation                │
-└──────────────────────┬───────────────────────────────────────┘
-                       │
-        ┌──────────────┼────────────────┬──────────────┐
-        │              │                │              │
-        ↓              ↓                ↓              ↓
-┌──────────────┐ ┌──────────────┐ ┌──────────────┐ ┌─────────┐
-│  BiLSTM      │ │  CNN-LSTM    │ │  Transfer    │ │ SARIMAX │
-│  Models      │ │  Hybrid      │ │  Learning    │ │   TSA   │
-└──────┬───────┘ └──────┬───────┘ └──────┬───────┘ └────┬────┘
-       │                │                │              │
-       └────────────────┼────────────────┼──────────────┘
-                        ↓
-              ┌──────────────────────┐
-              │  Evaluation Metrics  │
-              │  • NASA Loss Score   │
-              │  • RMSE/MAE/R²       │
-              │  • Residual Analysis │
-              └──────────┬───────────┘
-                        │
-        ┌───────────────┴───────────────┐
-        │                               │
-        ↓                               ↓
-┌──────────────────────┐         ┌──────────────────────┐
-│  PostgreSQL          │         │  Encrypted Storage   │
-│  Database            │         │  (data/models/)      │
-│  • ACID Transactions │         │  • Model Weights     │
-│  • Audit Trails      │         │  • Scalers & Indices │
-│  • Optimization Logs │         │  • Results Cache     │
-└──────────────────────┘         └──────────────────────┘
-```
+These FD001 engines are the 25th, 50th and 75th percentile of the final error, not hand-picked. Predictions can swing sharply from one cycle to the next.
 
-**Architecture Layers:**
-1. **Presentation**: React + Plotly Dash UI with real-time updates
-2. **API Gateway**: FastAPI/Flask routing, validation, authentication
-3. **Business Logic**: Service layer (analysis, feature engineering, modeling)
-4. **Data Processing**: Time-series transformations, feature extraction, normalization
-5. **Machine Learning**: PyTorch models, inference, ensemble predictions
-6. **Data Persistence**: PostgreSQL database, MLflow experiment tracking
+</details>
 
----
+<details>
+<summary><b>🩺 Time-series diagnostics</b></summary>
 
-## 🔧 Technology Stack
+The health index combines all sensors into one number: about 1 for a new engine and about 0 at failure. It describes wear; the networks do not use it.
 
-| Component | Technology | Purpose | Version |
-|-----------|-----------|---------|---------|
-| **ML Framework** | PyTorch | Deep learning model training & inference | 2.2.0+ |
-| **Time Series** | statsmodels | Stationarity tests, ARIMA, ACF/PACF | 0.14.0+ |
-| **Structural Breaks** | ruptures | CUSUM, Bai-Perron, PELT algorithms | 1.1.0+ |
-| **Scientific Computing** | NumPy & SciPy | Numerical operations, signal processing | 1.26+, 1.12+ |
-| **Data Handling** | Pandas | DataFrames, time series manipulation | 2.0.0+ |
-| **Backend Framework** | Flask & FastAPI | REST API development | 3.0+, 0.104+ |
-| **Database** | PostgreSQL 16+ | ACID transactions, durability, OLTP | 16.0+ |
-| **Connection Pool** | psycopg2 | PostgreSQL driver with pooling (1-10) | 2.9+ |
-| **Visualization** | Plotly & Matplotlib | Interactive charts, static plots | 5.18+, 3.7+ |
-| **Dashboard** | Dash & Streamlit | Web UI for monitoring | 2.14+, 1.28+ |
-| **Experimentation** | MLflow | Model tracking, versioning, registry | 2.9.0+ |
-| **API Docs** | Swagger/OpenAPI | Interactive API documentation | 3.0 |
-| **Containerization** | Docker + Compose | Portable deployment, orchestration | 20.10+, 2.20+ |
-| **Frontend** | React 19 | Interactive web interface | 19.2+ |
-| **UI Styling** | Tailwind CSS | Utility-first design system | 3.4+ |
-| **HTTP Client** | Axios | Promise-based API communication | 1.6+ |
-| **Logging** | Python Logging | Structured application logs | Built-in |
-| **Package Manager** | pip & npm | Dependency management | Latest |
+![Health index of all FD001 training engines falling towards failure](results/figures/health_index.png)
 
----
+| Training engines | FD001 | FD002 | FD003 | FD004 |
+|---|:---:|:---:|:---:|:---:|
+| Correlation of health index with RUL | 0.83 | 0.83 | 0.72 | 0.69 |
+| Non-stationary: ADF and KPSS agree | 100% | 99% | 95% | 76% |
+| Unit root rejected by Phillips-Perron | 77% | 99% | 58% | 77% |
+| ACF of the changes, lags 1 / 2 / 3 | −0.50 / 0.01 / 0.01 | −0.49 / −0.01 / −0.01 | −0.48 / −0.01 / 0.01 | −0.49 / 0.00 / 0.00 |
+| PACF of the changes, lags 1 / 2 / 3 | −0.50 / −0.32 / −0.21 | −0.49 / −0.32 / −0.23 | −0.49 / −0.32 / −0.20 | −0.49 / −0.32 / −0.21 |
+| Engines with at least one structural break | 100% | 100% | 100% | 98% |
+| Median cycles left at the last break | 16 | 22 | 18 | 23 |
 
-## 📁 Project Structure
+- **The wear trend is smooth, with noise on top.** The changes are negatively correlated at lag 1 and uncorrelated after that, while the PACF fades slowly. Independent noise around a smooth trend looks exactly like this.
+- **The stationarity tests disagree.** ADF and KPSS call the index non-stationary for most engines, but Phillips-Perron often rejects a unit root. That fits a trend with noise better than a random walk.
+- **Breaks are not sudden faults.** A gradual decline also registers as breaks, so nearly every engine has one.
 
-```
-Turbofan-Predictive-Maintenance/
-├── 📁 app/                          # 🖥️ Flask/FastAPI Backend
-│   ├── main.py                      # Application entry point
-│   ├── database.py                  # Database connections & ACID management
-│   ├── 📁 api/                      # REST API endpoints
-│   │   ├── routes.py                # Route definitions
-│   │   ├── schema.py                # Request/response schemas
-│   │   └── utils.py                 # API utilities
-│   ├── 📁 services/                 # Business logic layer
-│   │   ├── auth_service.py          # Authentication & authorization
-│   │   ├── session_service.py       # User session management
-│   │   ├── analysis_service.py      # Time series analysis orchestration
-│   │   ├── model_service.py         # Deep learning model management
-│   │   ├── inference_service.py     # Real-time predictions
-│   │   └── admin_service.py         # Admin operations & monitoring
-│   ├── 📁 config/                   # Configuration management
-│   │   └── settings.py              # Environment-based settings
-│   └── 📁 tests/                    # Test suites
-│       ├── unit/                    # Unit tests
-│       └── integration/             # Integration tests
-│
-├── 📁 src/                          # 🔬 Core ML/Crypto Library
-│   ├── 📁 analysis/                 # Time Series Diagnostics
-│   │   ├── stationarity.py          # ADF/KPSS/PP tests
-│   │   ├── acf_pacf.py              # Autocorrelation analysis
-│   │   ├── structural_breaks.py     # Break detection algorithms
-│   │   └── periodogram.py           # Frequency analysis
-│   ├── 📁 data/                     # Data Processing
-│   │   ├── ingestion.py             # NASA CMAPSS loader
-│   │   ├── preprocessing.py         # Cleaning & normalization
-│   │   ├── windowing.py             # Sliding window sequences
-│   │   ├── augmentation.py          # Data augmentation
-│   │   └── verify_data.py           # Quality assurance
-│   ├── 📁 features/                 # Feature Engineering
-│   │   ├── health_index.py          # PCA-based Health Index
-│   │   ├── feature_engineering.py   # Statistical features
-│   │   └── scaling.py               # Normalization strategies
-│   ├── 📁 models/                   # Deep Learning Models
-│   │   ├── 📁 deep_learning/
-│   │   │   ├── lstm_model.py        # BiLSTM implementation
-│   │   │   ├── cnn_lstm_model.py    # CNN-LSTM hybrid
-│   │   │   └── trainer.py           # PyTorch training loop
-│   │   ├── 📁 tsa/
-│   │   │   ├── sarimax_model.py     # SARIMAX implementation
-│   │   │   └── garch_model.py       # GARCH volatility model
-│   │   ├── 📁 transfer_learning/
-│   │   │   ├── pretrain.py          # Pre-training logic
-│   │   │   └── finetune.py          # Fine-tuning strategies
-│   │   └── 📁 kalman/
-│   │       └── kalman_filter.py     # Kalman smoothing
-│   ├── 📁 evaluation/               # Model Evaluation
-│   │   ├── metrics.py               # RMSE, MAE, NASA score
-│   │   ├── nasa_score.py            # Asymmetric loss function
-│   │   ├── model_comparison.py      # Cross-model ranking
-│   │   ├── residual_analysis.py     # Diagnostic plots
-│   │   └── acf_pacf_analysis.py     # Residual ACF/PACF
-│   ├── 📁 pipeline/                 # Pipeline Orchestration
-│   │   ├── train_pipeline.py        # End-to-end training
-│   │   ├── inference_pipeline.py    # Inference execution
-│   │   └── evaluate_pipeline.py     # Evaluation workflow
-│   └── 📁 utils/                    # Utilities
-│       ├── config_loader.py         # YAML config parsing
-│       ├── logger.py                # Structured logging
-│       ├── helpers.py               # Common utilities
-│       └── audit.py                 # Audit logging
-│
-├── 📁 frontend/                     # ⚛️ React Web Interface
-│   ├── 📁 src/
-│   │   ├── App.jsx                  # Root component
-│   │   ├── 📁 pages/                # Page components
-│   │   │   ├── Dashboard.jsx        # Fleet overview
-│   │   │   ├── SessionDetail.jsx    # Engine analysis
-│   │   │   └── AdminDashboard.jsx   # Admin controls
-│   │   ├── 📁 components/           # Reusable components (35+)
-│   │   │   ├── KPICard.jsx          # Metric displays
-│   │   │   ├── TimeSeriesChart.jsx  # Plotly integration
-│   │   │   ├── RULGauge.jsx         # RUL visualization
-│   │   │   └── Aurora.jsx           # Background effects
-│   │   ├── 📁 services/             # API integration
-│   │   │   └── api.js               # Axios client
-│   │   └── 📁 lib/                  # Utilities
-│   │       └── utils.js             # Helper functions
-│   ├── package.json                 # Dependencies
-│   ├── vite.config.js               # Vite configuration
-│   └── tailwind.config.js           # Tailwind CSS config
-│
-├── 📁 sql/                          # 🗄️ Database Schemas
-│   └── 📁 schema/
-│       ├── 01_initialize_database.sql
-│       ├── 02_create_core_tables.sql
-│       ├── 03_create_audit_tables.sql
-│       └── REBUILD_DATABASE.sql
-│
-├── 📁 configs/                      # ⚙️ Configuration Files
-│   ├── data_config.yaml             # Data paths & preprocessing
-│   ├── model_config.yaml            # Model hyperparameters
-│   └── training_config.yaml         # Training schedule
-│
-├── 📁 scripts/                      # 🔧 Utility Scripts
-│   ├── run_all.py                   # Master orchestrator
-│   ├── train.py                     # Training CLI
-│   ├── inference.py                 # Prediction generation
-│   ├── create_admin_user.py         # Admin setup
-│   └── test_api_endpoints.py        # API testing
-│
-├── 📁 docs/                         # 📚 Documentation
-│   ├── PROJECT_OVERVIEW.md          # Complete guide
-│   ├── DATABASE_ARCHITECTURE.md     # Schema details
-│   ├── BACKEND_ARCHITECTURE.md      # API documentation
-│   └── FRONTEND_ARCHITECTURE.md     # UI components
-│
-├── 📁 data/                         # 📦 Data Directory
-│   ├── raw/                         # NASA CMAPSS dataset
-│   ├── processed/                   # Preprocessed data
-│   └── scalers/                     # Fitted scalers
-│
-├── 📁 models/                       # 🤖 Model Storage
-│   ├── lstm/                        # BiLSTM weights
-│   ├── cnn_lstm/                    # CNN-LSTM weights
-│   ├── transfer/                    # Transfer learning models
-│   └── sarimax/                     # SARIMAX pickles
-│
-├── 📁 experiments/                  # 📊 MLflow Tracking
-│   ├── mlruns/                      # Experiment artifacts
-│   └── plots/                       # Diagnostic visualizations
-│
-├── 📁 logs/                         # 📝 Application Logs
-│   └── app.log
-│
-├── 📄 requirements.txt              # Python dependencies
-├── 📄 docker-compose.yml            # Docker orchestration
-├── 📄 Dockerfile                    # Container image
-├── 📄 LICENSE                       # MIT License
-├── 📄 CONTRIBUTING.md               # Contribution guidelines
-├── 📄 DEPLOYMENT.md                 # Deployment guide
-└── 📄 README.md                     # This file
-```
+</details>
 
----
+## 🚀 Quick start
 
-## 🚀 Quick Start (5 Minutes)
+You need Python 3.11 or newer, and Node.js 22.13 or newer for the dashboard. A GPU is optional.
 
-### Prerequisites
-- **Python 3.10+** | **Node.js 18+** | **PostgreSQL 16+**
-- **Git** for version control
-- **Docker & Docker Compose** (optional, for containerized setup)
+**1. Install**
 
-### Installation Steps
-
-#### 1️⃣ **Clone & Setup Backend**
 ```bash
-# Clone repository
-git clone https://github.com/surya-hariharan/Turbofan-predictive-maintenance
-cd Turbofan-predictive-maintenance
-
-# Create Python virtual environment
+git clone https://github.com/Surya-Hariharan/Turbofan-predictive-maintenance-using-Time-series-Analysis.git
+cd Turbofan-predictive-maintenance-using-Time-series-Analysis
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-
-# Install Python dependencies
-pip install -r requirements.txt
-
-# Copy example environment file
-cp .env.example .env
-
-# Create an API key and paste it into .env as RUL_API_KEY=<key>
-python -c "import secrets; print(secrets.token_urlsafe(32))"
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt    # requirements-dev.txt adds tests and Jupyter
 ```
 
-#### 2️⃣ **Setup Database**
+**2. Add the data.** Download [C-MAPSS from NASA](https://data.nasa.gov/dataset/cmapss-jet-engine-simulated-data) and put the `train_FD00x.txt`, `test_FD00x.txt` and `RUL_FD00x.txt` files in `data/raw/`.
+
+**3. Train and score**
+
 ```bash
-# Create PostgreSQL database
-createdb turbofan_db
-
-# Initialize schema (run from repo root)
-psql -U postgres -d turbofan_db -f sql/schema/REBUILD_DATABASE.sql
-
-# Verify connection
-psql -h localhost -U postgres -d turbofan_db -c "SELECT version();"
+python scripts/train.py --dataset FD001 --model bilstm
+python scripts/predict.py --dataset FD001 --model bilstm
 ```
 
-#### 3️⃣ **Prepare Data**
+| Command | What it does |
+|---|---|
+| `python scripts/benchmark.py --dataset FD001 FD002 FD003 FD004` | Reproduces the results table: all models, 3 seeds |
+| `python scripts/analyze.py --dataset FD001` | Runs the time-series diagnostics |
+| `python scripts/figures.py` | Redraws the figures, once all four benchmarks exist |
+| `jupyter lab notebooks/Training_Pipeline.ipynb` | Walks through training step by step |
+| `python -m pytest` | Runs the tests |
+
+Add `--help` to any script for its options. All settings are in [`configs/config.yaml`](configs/config.yaml).
+
+## ⚙️ How it works
+
+```mermaid
+flowchart LR
+    A[(NASA C-MAPSS<br>sensor readings)]:::data --> B[Split by engine<br>80 / 20]:::prep
+    B --> C[Scale per<br>flight condition]:::prep
+    C --> D[30-cycle<br>windows]:::prep
+    D --> E{{BiLSTM or<br>CNN-LSTM}}:::model
+    E --> F[RUL and<br>error range]:::out
+    F --> G[Benchmark]:::out
+    F --> H[API]:::out --> I[Dashboard]:::out
+    classDef data fill:#0B3D91,color:#fff,stroke:none
+    classDef prep fill:#257DE0,color:#fff,stroke:none
+    classDef model fill:#C2410C,color:#fff,stroke:none
+    classDef out fill:#00795F,color:#fff,stroke:none
+```
+
+- **No leakage:** an engine is in training or validation, never both, and scaling is fitted on training engines only.
+- **Flight conditions:** FD002 and FD004 mix six of them, so each is scaled separately.
+- **Best epoch kept:** training stops after 10 epochs without improvement and restores the best weights.
+- **One code path:** the benchmark, scripts, notebook and API share one `Predictor`, so an engine gets the same prediction everywhere.
+
+<details>
+<summary><b>📊 The four datasets</b></summary>
+
+| | FD001 | FD002 | FD003 | FD004 |
+|---|:---:|:---:|:---:|:---:|
+| Training engines | 100 | 260 | 100 | 249 |
+| Test engines | 100 | 259 | 100 | 248 |
+| Flight conditions | 1 | 6 | 1 | 6 |
+| Fault types | 1 | 1 | 2 | 2 |
+
+</details>
+
+<details>
+<summary><b>📁 Project layout</b></summary>
+
+```text
+configs/config.yaml    every setting
+data/raw/              NASA files (not in Git)
+frontend/              React dashboard
+models/checkpoints/    trained models (not in Git)
+notebooks/             training walkthrough
+results/               metrics, diagnostics and figures
+scripts/               train, predict, benchmark, analyze, figures
+src/analysis/          health index and statistical tests
+src/api/               FastAPI service
+src/data/              loading, checks, scaling and windows
+src/models/            networks, training loop and Predictor
+src/pipeline/          the steps behind each script
+tests/                 pytest suite
+```
+
+</details>
+
+## 🖥️ Dashboard and API
+
+First train a model and run `predict.py`. Then copy `.env.example` to `.env` and set `RUL_API_KEY`; the file shows how to create a key.
+
 ```bash
-# Download NASA CMAPSS dataset from:
-# https://www.nasa.gov/content/prognostics-center-of-excellence-data-set-repository
-
-# Extract to data/raw/:
-# data/raw/
-# ├── train_FD001.txt
-# ├── test_FD001.txt
-# ├── RUL_FD001.txt
-# └── ... (repeat for FD002, FD003, FD004)
+uvicorn src.api.main:app           # API on http://localhost:8000
 ```
 
-#### 4️⃣ **Setup Frontend**
 ```bash
-cd frontend
-npm install  # or: bun install
-npm run dev  # Start development server (http://localhost:5173)
+cd frontend                        # in a second terminal
+npm install
+npm run dev                        # dashboard on http://localhost:5173
 ```
 
-#### 5️⃣ **Run Application**
+Open the dashboard and enter the same key.
+
+<details>
+<summary><b>🔌 API endpoints</b></summary>
+
+Every endpoint except `/health` needs the key in an `X-API-Key` header. Interactive documentation is at `http://localhost:8000/docs`.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /health` | Whether the API is up |
+| `GET /models` | Trained models |
+| `POST /predict` | RUL for new sensor readings |
+| `GET /fleet` | All test engines, metrics and model comparison |
+| `GET /fleet/{engine_id}` | One engine's predictions, health index and sensors |
+| `GET /fleet/{engine_id}/export.csv` | The same predictions as CSV |
+
+</details>
+
+<details>
+<summary><b>🐳 Run the API in Docker</b></summary>
+
+After training, predicting and creating `.env`:
+
 ```bash
-# 1. Train a model. Saved to models/checkpoints/bilstm_FD001.pt
-python scripts/train.py --dataset FD001
-
-# 2. Create the predictions that the dashboards show
-python scripts/inference.py --dataset FD001 --model-path models/checkpoints/bilstm_FD001.pt
-
-# 3. Start the API
-python -m uvicorn src.api.main:app --port 8000  # http://localhost:8000/docs
+docker compose up --build
 ```
 
-Until steps 1 and 2 have run, the API returns an error and the dashboards show "no data".
-The React dashboard asks for the API key when it first connects.
-Models saved before this checkpoint format must be retrained.
+</details>
 
-### 🐳 Docker Quick Start (30 Seconds)
-```bash
-# Build and start all services
-docker-compose up -d
+## ⚠️ Limitations
 
-# Services available at:
-# Frontend: http://localhost:5173
-# Dashboard: http://localhost:8050
-# API: http://localhost:8000
+- **Simulated data.** C-MAPSS is a simulator. These results say nothing certain about real engines, and this project must not be used for maintenance decisions.
+- **The error range is approximate.** It should hold 90% of errors. On the test engines it held 83% to 95%, depending on the run.
+- **Capped at 125 cycles.** The model cannot tell a new engine from one with 125 cycles left.
+- **Not tuned.** Hyperparameters are sensible defaults without a search.
+- **Prototype serving.** The API uses one shared key and keeps engine history in memory, so it runs as a single process.
 
-# View logs
-docker-compose logs -f
+## 📚 Data and license
 
-# Stop services
-docker-compose down
-```
+The code is under the [MIT License](LICENSE). The data is NASA's; please cite:
 
-**Full Setup Guide:** [VIRTUAL_ENV_SETUP.md](./docs/VIRTUAL_ENV_SETUP.md)
-
----
-
-## 🧠 Core ML Pipeline
-
-### **Stage 1: Data Ingestion & Preprocessing**
-```
-Raw CMAPSS Data → Remove Faulty Sensors → Normalize Values → Interpolate → Add RUL Labels
-```
-- **Input**: NASA CMAPSS .txt files (26 sensors × 100-260 engines)
-- **Output**: Clean CSV with normalized values, RUL targets
-
-### **Stage 2: Time Series Diagnostics**
-```
-Processed Data → Stationarity Tests (ADF/KPSS/PP) → ACF/PACF → Structural Breaks
-```
-- **ADF Test**: p-value analysis for unit root detection
-- **KPSS Test**: Alternative stationarity verification
-- **Phillips-Perron**: Robust to autocorrelation
-- **Bai-Perron**: Identify degradation phase transitions
-- **Outcome**: Confidence in time series assumptions, regime change detection
-
-### **Stage 3: Feature Engineering**
-```
-Time Series Data → Health Index (PCA) → Statistical Features → Feature Selection
-```
-- **Health Index**: 26 sensors → 3-5 principal components
-- **Statistical**: RMS, entropy, skewness, kurtosis
-- **Rolling Stats**: Moving averages, volatility, momentum
-- **Outcome**: Interpretable features capturing degradation dynamics
-
-### **Stage 4: Deep Learning Models**
-```
-Windowed Sequences → BiLSTM/CNN-LSTM → Transfer Learning → Ensemble Predictions
-```
-- **BiLSTM**: Bidirectional context, 128-256 hidden units
-- **CNN-LSTM**: Convolutional feature extraction + temporal modeling
-- **Transfer Learning**: Pre-train on FD001, fine-tune on FD002/03/04
-- **Outcome**: RUL predictions in cycles
-
-### **Stage 5: Evaluation & Monitoring**
-```
-Predictions → NASA Loss Score → RMSE/MAE/R² → Residual Analysis → Model Ranking
-```
-- **NASA Score**: Asymmetric penalty. A late prediction costs more than an equally large early one
-- **Metrics**: RMSE, MAE, R², MAPE on test set
-- **Residuals**: Autocorrelation, normality, heteroskedasticity checks
-
----
-
-## 📊 Key Performance Indicators
-
-No benchmark results are published yet. Validation metrics from a training run are saved in `models/checkpoints/history_<dataset>.json`. They come from the engines used for early stopping, so they are not test-set results.
-
----
-
-## 🔐 Security & Privacy
-
-| Area | What the API does |
-|------|-------------------|
-| **Authentication** | Every endpoint except `/health` and the API docs needs the `X-API-Key` header |
-| **No key configured** | The API refuses requests instead of running unprotected |
-| **Browser access** | Only origins listed in `RUL_CORS_ORIGINS` are allowed |
-| **Model loading** | Only files in `models/checkpoints/` can be loaded, and loading cannot run code from the file |
-
-There is no rate limiting, encryption or audit logging. The Dash dashboard has no login, so do not expose it to an untrusted network.
-
----
-
-## 🐳 Docker & Deployment
-
-### Deployment
-```bash
-# Build optimized image
-docker build -t turbofan-ml:latest .
-
-# Run with GPU support
-docker run --gpus all -p 5000:5000 -p 8050:8050 turbofan-ml:latest
-
-# Kubernetes deployment
-kubectl apply -f k8s/deployment.yaml
-```
-
-### Environment Variables
-```env
-# Database
-DATABASE_URL=postgresql://user:pass@localhost:5432/turbofan_db
-DB_POOL_SIZE=10
-
-# Model Configuration
-MODEL_NAME=bilstm_fdifdg
-BATCH_SIZE=32
-EPOCHS=100
-LEARNING_RATE=0.001
-
-# Dashboard
-DASHBOARD_PORT=8050
-API_PORT=5000
-
-# MLflow Tracking
-MLFLOW_TRACKING_URI=http://localhost:5000
-MLFLOW_EXPERIMENT_NAME=Turbofan_RUL_Analysis
-```
-
----
-
-## 📈 Advanced Usage
-
-### Training Custom Models
-```bash
-# Train BiLSTM on specific dataset
-python scripts/train.py \
-  --model bilstm \
-  --dataset FD001 \
-  --epochs 100 \
-  --batch-size 32 \
-  --learning-rate 0.001
-
-# Run complete pipeline
-python scripts/run_all.py \
-  --dataset FD001 \
-  --preprocess True \
-  --train True \
-  --evaluate True
-```
-
-### Transfer Learning Across Datasets
-```bash
-# Pre-train on FD001
-python -c "
-from src.models.transfer_learning.pretrain import pretrain_model
-model = pretrain_model('FD001', epochs=50)
-model.save('models/pretrain_bilstm.pt')
-"
-
-# Fine-tune on FD002
-python -c "
-from src.models.transfer_learning.finetune import finetune_model
-finetune_model('FD002', pretrained_model='models/pretrain_bilstm.pt')
-"
-```
-
-### Real-Time Inference
-```python
-from src.pipeline.inference_pipeline import InferencePipeline
-
-# Load pipeline
-pipeline = InferencePipeline(dataset='FD001', model='bilstm')
-
-# Make predictions
-predictions = pipeline.predict(new_sensor_data)
-print(f"RUL: {predictions.rul:.1f} days")
-print(f"Confidence: {predictions.confidence:.2%}")
-```
-
----
-
-## 🚨 Troubleshooting
-
-### Database Connection Issues
-```bash
-# Test PostgreSQL connection
-psql -h localhost -U postgres -d turbofan_db -c "SELECT version();"
-
-# Reset database
-dropdb turbofan_db
-createdb turbofan_db
-psql -U postgres -d turbofan_db -f sql/schema/REBUILD_DATABASE.sql
-```
-
-### GPU Memory Issues
-```bash
-# Reduce batch size
-python scripts/train.py --batch-size 16
-
-# Use CPU only
-export CUDA_VISIBLE_DEVICES=""
-python scripts/train.py
-```
-
-### Port Already in Use
-```powershell
-# Windows: Kill process on port
-Get-Process -Id (Get-NetTCPConnection -LocalPort 5000).OwningProcess | Stop-Process
-
-# Linux/Mac: Kill process on port 5000
-lsof -ti:5000 | xargs kill -9
-```
-
----
-
-## 📚 Comprehensive Documentation
-
-- 📖 [**PROJECT_OVERVIEW.md**](./docs/PROJECT_OVERVIEW.md) — Complete system architecture
-- 🗄️ [**DATABASE_ARCHITECTURE.md**](./docs/DATABASE_ARCHITECTURE.md) — Schema & ACID design
-- 🔧 [**BACKEND_ARCHITECTURE.md**](./docs/BACKEND_ARCHITECTURE.md) — API & service layer
-- ⚛️ [**FRONTEND_ARCHITECTURE.md**](./docs/FRONTEND_ARCHITECTURE.md) — React components
-- 🐍 [**VIRTUAL_ENV_SETUP.md**](./docs/VIRTUAL_ENV_SETUP.md) — Installation guide
-- 🚀 [**DEPLOYMENT.md**](./docs/DEPLOYMENT.md) — Production deployment
-- 🤝 [**CONTRIBUTING.md**](./CONTRIBUTING.md) — Contribution guidelines
-
----
-
-## 📊 Use Cases & Applications
-
-### ✈️ **Aerospace & Defense**
-- **Commercial Aviation**: Predictive maintenance for airline fleets (100+ engines)
-- **Military Aircraft**: Combat readiness through engine monitoring
-- **Rotorcraft**: Helicopter engine reliability optimization
-- **Space Programs**: Rocket engine health monitoring
-
-### 🏭 **Industrial & Manufacturing**
-- **Power Generation**: Turbine efficiency monitoring and failure prevention
-- **Marine Engineering**: Vessel propulsion systems predictive maintenance
-- **Energy Sector**: Wind turbine blade and motor health tracking
-- **Compressors**: Industrial air compressor degradation prediction
-
-### 🏥 **Healthcare & Life Sciences**
-- **Biomedical Devices**: Patient monitoring equipment reliability
-- **Laboratory Equipment**: Analytical instrument maintenance scheduling
-- **Surgical Equipment**: Operating room device health prediction
-- **Diagnostic Systems**: CT/MRI scanner component lifespan estimation
-
-### 📦 **Logistics & Transportation**
-- **Fleet Management**: Truck/bus engine predictive maintenance
-- **Railway Systems**: Locomotive health monitoring
-- **Container Ships**: Cargo vessel engine reliability
-- **Supply Chain**: Equipment failure prevention across networks
-
----
-
-## 🗺️ Roadmap
-
-### v1.0 (Current - Prototype)
-- ✅ BiLSTM & CNN-LSTM models
-- ✅ Comprehensive time series diagnostics (ADF/KPSS/PP/Breaks)
-- ✅ Transfer learning across operating conditions
-- ✅ Interactive Plotly Dash dashboard with real-time updates
-- 🔄 PostgreSQL database (planned)
-- ✅ Docker containerization & compose orchestration
-- ✅ FastAPI REST backend
-- ✅ React frontend with Tailwind CSS
-
-### 🔄 v2.0 (Q3 2026 - Enhanced ML)
-- 🔄 Attention mechanisms for temporal focus
-- 🔄 Multi-task learning (RUL + anomaly detection)
-- 🔄 Ensemble methods combining 5+ models
-- 🔄 Uncertainty quantification (Bayesian neural networks)
-- 🔄 WebSocket real-time updates (eliminate polling)
-- 🔄 Mobile app support (iOS/Android)
-- 🔄 Advanced visualization (3D sensor correlations)
-
-### 🚀 v3.0 (2027 - Autonomous Intelligence)
-- 🔄 Reinforcement learning for maintenance scheduling
-- 🔄 Graph neural networks for multi-engine correlations
-- 🔄 Explainable AI (SHAP/LIME interpretability)
-- 🔄 Federated learning across fleet operators
-- 🔄 Quantum-resistant cryptography
-- 🔄 Blockchain audit trails for regulatory compliance
-- 🔄 Edge computing inference (TensorRT optimization)
-
----
-
-## 🤝 Contributing
-
-We welcome contributions from the ML and aerospace community! 
-
-### Getting Started
-```bash
-# 1. Fork repository
-# 2. Create feature branch
-git checkout -b feature/awesome-rul-feature
-
-# 3. Make changes and test
-python -m pytest tests/
-python scripts/verify_security.py
-
-# 4. Commit with clear message
-git commit -m 'feat: Add awesome RUL forecasting improvement'
-
-# 5. Push and create Pull Request
-git push origin feature/awesome-rul-feature
-```
-
-### Contribution Areas
-- 🧠 **ML Models**: Improve BiLSTM, CNN-LSTM, transfer learning
-- 📊 **Time Series**: Add advanced diagnostics, wavelets, spectral methods
-- 🔬 **Features**: New health indices, sensor interactions, domain knowledge
-- 📈 **Evaluation**: Enhanced metrics, fairness analysis, robustness testing
-- 🎨 **UI/UX**: Interactive visualizations, accessibility, mobile support
-- 🗄️ **Database**: Performance optimization, query tuning, scaling
-- 📚 **Documentation**: Tutorials, case studies, best practices
-
----
-
-## 📜 License & Citation
-
-**License**: MIT License — See [LICENSE](LICENSE)
-
-### Citation
-```bibtex
-@software{turbofan_rul_2026,
-  title={Turbofan Predictive Maintenance: Advanced RUL Forecasting with Deep Learning},
-  author={Surya Hariharan},
-  year={2026},
-  publisher={GitHub},
-  url={https://github.com/surya-hariharan/Turbofan-predictive-maintenance},
-  keywords={RUL, predictive-maintenance, deep-learning, time-series, BiLSTM, aerospace}
-}
-```
-
----
-
-## 📞 Contact & Support
-
-### Developer
-**Surya Hariharan**
-- 🐙 GitHub: [@Surya-Hariharan](https://github.com/Surya-Hariharan)
-- 💼 LinkedIn: [Surya HA](https://www.linkedin.com/in/surya-ha/)
-- 📧 Email: suryahariharan2006@gmail.com
-
-### Getting Help
-1. **📖 Documentation**: Check [docs/](./docs/) directory
-2. **🔍 Search Issues**: Look in [GitHub Issues](https://github.com/surya-hariharan/Turbofan-predictive-maintenance/issues)
-3. **💬 Discussions**: Ask questions in [GitHub Discussions](https://github.com/surya-hariharan/Turbofan-predictive-maintenance/discussions)
-4. **🐛 Report Bugs**: Create detailed issues with reproduction steps
-5. **🔐 Security**: Email privately for vulnerabilities
-
----
+> A. Saxena, K. Goebel, D. Simon and N. Eklund, "Damage propagation modeling for aircraft engine run-to-failure simulation", *International Conference on Prognostics and Health Management*, 2008. [doi:10.1109/PHM.2008.4711414](https://doi.org/10.1109/PHM.2008.4711414)
 
 <div align="center">
 
-**🚀 Transform Maintenance from Reactive to Predictive | 🧠 Deep Learning for Aerospace | 📊 Real-Time Diagnostics**
-
-*Empowering airlines, manufacturers, and defense contractors through AI-driven predictive maintenance* ✈️
-
----
-
-**⭐ Star this repository if it helps your fleet stay flying! ⭐**
-
-![Made with Python](https://img.shields.io/badge/Made%20with-Python-3776ab?style=for-the-badge&logo=python)
-![Powered by PyTorch](https://img.shields.io/badge/Powered%20by-PyTorch-ee4c2c?style=for-the-badge&logo=pytorch)
-![Analyzed with statsmodels](https://img.shields.io/badge/Analyzed%20with-statsmodels-0a6ca1?style=for-the-badge)
-![Visualized with Plotly](https://img.shields.io/badge/Visualized%20with-Plotly-3f4f75?style=for-the-badge&logo=plotly)
-
-**Keywords**: `predictive-maintenance` • `RUL-forecasting` • `deep-learning` • `time-series-analysis` • `BiLSTM` • `aerospace` • `neural-networks` • `data-science` • `anomaly-detection` • `industrial-AI`
+**Surya Hariharan** · [GitHub](https://github.com/Surya-Hariharan) · [LinkedIn](https://www.linkedin.com/in/surya-ha/) · [Email](mailto:suryahariharan2006@gmail.com)
 
 </div>

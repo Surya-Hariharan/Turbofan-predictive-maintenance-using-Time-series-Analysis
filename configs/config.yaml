@@ -1,0 +1,46 @@
+# Every setting the project uses. Command-line options override the ones they name.
+
+paths:                      # relative to the repository root
+  data_dir: data/raw        # the CMaps/ subfolder is searched too
+  checkpoint_dir: models/checkpoints
+  results_dir: results
+
+data:
+  window_size: 30           # cycles the model sees at once
+  max_rul: 125              # RUL labels above this are capped
+  val_ratio: 0.2            # share of training engines held out for validation
+  n_regimes:                # flight conditions, each scaled separately
+    FD001: 1
+    FD002: 6
+    FD003: 1
+    FD004: 6
+  kalman:                   # optional denoising of the scaled features
+    enabled: false
+    process_variance: 1.0e-5
+    measurement_variance: 1.0e-2
+
+model:
+  hidden_size: 64
+  num_layers: 2
+  dropout:
+    bilstm: 0.3
+    cnn_lstm: 0.2
+
+training:
+  seed: 42
+  epochs: 50
+  batch_size: 64
+  learning_rate: 1.0e-3
+  weight_decay: 1.0e-5
+  gradient_clip: 1.0
+  patience: 10              # epochs without a better validation RMSE before stopping
+  loss: mse                 # mse or nasa
+
+evaluation:
+  seeds: [42, 43, 44]       # fixed in advance; every seed is reported
+  interval: 0.9             # share of validation errors inside the error band
+
+analysis:
+  significance: 0.05
+  max_lag: 40
+  min_segment: 10           # shortest segment between two structural breaks
