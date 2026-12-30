@@ -1,4 +1,4 @@
-"""Production-grade Plotly Dash dashboard for Turbofan RUL presentation.
+"""Plotly Dash dashboard for Turbofan RUL presentation.
 
 ARCHITECTURE:
 - app.py: Main app initialization and callback registration

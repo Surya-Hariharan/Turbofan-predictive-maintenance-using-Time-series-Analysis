@@ -9,7 +9,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from src.pipeline.train_pipeline import run_training_pipeline
-from src.utils.config_loader import get_training_config
+from src.utils.config_loader import get_checkpoint_dir, get_training_config
 from src.utils.helpers import set_global_seed
 
 
@@ -35,7 +35,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         default=None,
-        help="Directory for model/scaler/history artifacts.",
+        help="Directory for model/scaler/history artifacts. Default: paths.checkpoint_dir in the config.",
     )
     parser.add_argument("--epochs", type=int, default=None)
     parser.add_argument("--batch-size", type=int, default=None)
@@ -45,7 +45,17 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-rul", type=int, default=None)
     parser.add_argument("--val-ratio", type=float, default=None)
     parser.add_argument("--patience", type=int, default=None)
-    parser.add_argument("--use-mse-loss", action="store_true", help="Use MSE instead of NASA loss.")
+    loss_group = parser.add_mutually_exclusive_group()
+    loss_group.add_argument(
+        "--use-nasa-loss",
+        action="store_true",
+        help="Train with the NASA asymmetric loss instead of MSE.",
+    )
+    loss_group.add_argument(
+        "--use-mse-loss",
+        action="store_true",
+        help="Train with MSE. This is the default; the flag is kept for existing commands.",
+    )
     parser.add_argument("--use-kalman", action="store_true", help="Enable Kalman denoising.")
     return parser
 
@@ -60,7 +70,7 @@ def main() -> None:
     set_global_seed(seed)
 
     train_file = args.train_file or _dataset_to_filename(args.dataset)
-    output_dir = args.output_dir or cfg.get("paths", {}).get("checkpoint_dir", "models/lstm")
+    output_dir = Path(args.output_dir) if args.output_dir else get_checkpoint_dir()
 
     metrics = run_training_pipeline(
         file_path=train_file,
@@ -74,7 +84,7 @@ def main() -> None:
         batch_size=int(args.batch_size if args.batch_size is not None else training_cfg.get("batch_size", 64)),
         lr=float(args.lr if args.lr is not None else training_cfg.get("learning_rate", 1e-3)),
         patience=int(args.patience if args.patience is not None else training_cfg.get("early_stopping_patience", 10)),
-        use_nasa_loss=not args.use_mse_loss,
+        use_nasa_loss=args.use_nasa_loss,
         use_kalman=bool(args.use_kalman or training_cfg.get("use_kalman", False)),
         kalman_process_variance=float(training_cfg.get("kalman_process_variance", 1e-5)),
         kalman_measurement_variance=float(training_cfg.get("kalman_measurement_variance", 1e-2)),

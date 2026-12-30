@@ -1,6 +1,6 @@
 export type DashboardKPI = {
   label: string;
-  value: number;
+  value: number | null;
   sub: string;
   color: string;
 };
@@ -16,7 +16,7 @@ export type EngineCard = {
   engine_id: number;
   rul: number;
   status: "healthy" | "warning" | "critical";
-  trend: number;
+  trend: number | null;
 };
 
 export type SensorCard = {
@@ -31,37 +31,36 @@ export type SensorCard = {
 
 export type RulSeriesPoint = {
   cycle: number;
-  ciHigh: number;
-  ciLow: number;
-  [engineLabel: string]: number;
+  ciHigh: number | null;
+  ciLow: number | null;
+  [engineLabel: string]: number | null;
 };
 
 export type MetricCard = {
   label: string;
-  value: number;
+  value: number | null;
   trend: number[];
   color: string;
 };
 
 export type Stationarity = {
-  adf_pvalue: number;
-  kpss_pvalue: number;
-  adf_status: "stationary" | "non-stationary";
-  kpss_status: "stationary" | "non-stationary" | "borderline";
-  acf_lag: number;
-  pacf_lag: number;
+  adf_pvalue: number | null;
+  kpss_pvalue: number | null;
+  adf_status: "stationary" | "non-stationary" | null;
+  kpss_status: "stationary" | "non-stationary" | "borderline" | null;
+  acf_lag: number | null;
+  pacf_lag: number | null;
 };
 
 export type ModelStats = {
-  trained_on: string;
-  split: string;
-  params: number;
+  trained_on: string | null;
+  split: string | null;
+  params: number | null;
 };
 
 export type ComparisonItem = {
   name: string;
   rmse: number;
-  trend: number[];
 };
 
 export type ResidualPoint = {
@@ -90,7 +89,7 @@ export type DashboardOverview = {
   active_model: string;
   available_models: string[];
   refresh_seconds: number;
-  last_refresh_age_seconds: number;
+  predictions_age_seconds: number;
   kpis: DashboardKPI[];
   fleet_health_score: number;
   fleet_buckets: FleetBuckets;
@@ -144,144 +143,123 @@ export type ExportKind = "single_engine" | "residuals" | "health_index" | "model
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 
-export async function fetchDashboardOverview(params: {
+const API_KEY_STORAGE = "rul-api-key";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/**
+ * Keep the API key for this browser tab only. It is typed in by the user and
+ * must not come from a VITE_ variable, because those are built into the
+ * public JavaScript bundle.
+ */
+export function setApiKey(key: string): void {
+  window.sessionStorage.setItem(API_KEY_STORAGE, key.trim());
+}
+
+type QueryValue = string | number | undefined;
+
+async function request(
+  path: string,
+  query: Record<string, QueryValue>,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value) search.set(name, String(value));
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}?${search.toString()}`, {
+    headers: { "X-API-Key": window.sessionStorage.getItem(API_KEY_STORAGE) ?? "" },
+    signal,
+  });
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    const detail =
+      body && typeof body === "object" && "detail" in body && typeof body.detail === "string"
+        ? body.detail
+        : `Request failed with status ${response.status}`;
+    throw new ApiError(response.status, detail);
+  }
+  return response;
+}
+
+async function getJson<T>(
+  path: string,
+  query: Record<string, QueryValue>,
+  signal?: AbortSignal,
+): Promise<T> {
+  return (await (await request(path, query, signal)).json()) as T;
+}
+
+type EngineQuery = {
+  dataset: string;
+  model?: string;
+  engineId?: number;
+  limit?: number;
+  signal?: AbortSignal;
+};
+
+function engineQuery({ dataset, model, engineId, limit }: EngineQuery): Record<string, QueryValue> {
+  return { dataset, model, engine_id: engineId, limit };
+}
+
+export function fetchDashboardOverview(params: {
   dataset: string;
   model?: string;
   signal?: AbortSignal;
 }): Promise<DashboardOverview> {
-  const query = new URLSearchParams();
-  query.set("dataset", params.dataset);
-  if (params.model && params.model.trim().length > 0) {
-    query.set("model", params.model);
-  }
-
-  const response = await fetch(`${API_BASE_URL}/dashboard/overview?${query.toString()}`, {
-    method: "GET",
-    headers: {
-      Accept: "application/json",
-    },
-    signal: params.signal,
-  });
-
-  if (!response.ok) {
-    throw new Error(`Dashboard API error: ${response.status}`);
-  }
-
-  return (await response.json()) as DashboardOverview;
+  return getJson(
+    "/dashboard/overview",
+    { dataset: params.dataset, model: params.model },
+    params.signal,
+  );
 }
 
-export async function fetchSingleEngine(params: {
-  dataset: string;
-  model?: string;
-  engineId?: number;
-  limit?: number;
-  signal?: AbortSignal;
-}): Promise<SingleEngineResponse> {
-  const query = new URLSearchParams();
-  query.set("dataset", params.dataset);
-  if (params.model) query.set("model", params.model);
-  if (params.engineId) query.set("engine_id", String(params.engineId));
-  if (params.limit) query.set("limit", String(params.limit));
-
-  const response = await fetch(`${API_BASE_URL}/dashboard/single-engine?${query.toString()}`, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    signal: params.signal,
-  });
-
-  if (!response.ok) {
-    throw new Error(`Single-engine API error: ${response.status}`);
-  }
-
-  return (await response.json()) as SingleEngineResponse;
+export function fetchSingleEngine(params: EngineQuery): Promise<SingleEngineResponse> {
+  return getJson("/dashboard/single-engine", engineQuery(params), params.signal);
 }
 
-export async function fetchModelComparison(params: {
+export function fetchModelComparison(params: {
   dataset: string;
   limit?: number;
   signal?: AbortSignal;
 }): Promise<ModelComparisonResponse> {
-  const query = new URLSearchParams();
-  query.set("dataset", params.dataset);
-  if (params.limit) query.set("limit", String(params.limit));
-
-  const response = await fetch(`${API_BASE_URL}/dashboard/model-comparison?${query.toString()}`, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    signal: params.signal,
-  });
-
-  if (!response.ok) {
-    throw new Error(`Model-comparison API error: ${response.status}`);
-  }
-
-  return (await response.json()) as ModelComparisonResponse;
+  return getJson(
+    "/dashboard/model-comparison",
+    { dataset: params.dataset, limit: params.limit },
+    params.signal,
+  );
 }
 
-export async function fetchResiduals(params: {
-  dataset: string;
-  model?: string;
-  engineId?: number;
-  limit?: number;
-  signal?: AbortSignal;
-}): Promise<ResidualsResponse> {
-  const query = new URLSearchParams();
-  query.set("dataset", params.dataset);
-  if (params.model) query.set("model", params.model);
-  if (params.engineId) query.set("engine_id", String(params.engineId));
-  if (params.limit) query.set("limit", String(params.limit));
-
-  const response = await fetch(`${API_BASE_URL}/dashboard/residuals?${query.toString()}`, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    signal: params.signal,
-  });
-
-  if (!response.ok) {
-    throw new Error(`Residuals API error: ${response.status}`);
-  }
-
-  return (await response.json()) as ResidualsResponse;
+export function fetchResiduals(params: EngineQuery): Promise<ResidualsResponse> {
+  return getJson("/dashboard/residuals", engineQuery(params), params.signal);
 }
 
-export async function fetchHealthIndex(params: {
-  dataset: string;
-  model?: string;
-  engineId?: number;
-  limit?: number;
-  signal?: AbortSignal;
-}): Promise<HealthIndexResponse> {
-  const query = new URLSearchParams();
-  query.set("dataset", params.dataset);
-  if (params.model) query.set("model", params.model);
-  if (params.engineId) query.set("engine_id", String(params.engineId));
-  if (params.limit) query.set("limit", String(params.limit));
-
-  const response = await fetch(`${API_BASE_URL}/dashboard/health-index?${query.toString()}`, {
-    method: "GET",
-    headers: { Accept: "application/json" },
-    signal: params.signal,
-  });
-
-  if (!response.ok) {
-    throw new Error(`Health-index API error: ${response.status}`);
-  }
-
-  return (await response.json()) as HealthIndexResponse;
+export function fetchHealthIndex(params: EngineQuery): Promise<HealthIndexResponse> {
+  return getJson("/dashboard/health-index", engineQuery(params), params.signal);
 }
 
-export function buildDashboardExportCsvUrl(params: {
-  kind: ExportKind;
-  dataset: string;
-  model?: string;
-  engineId?: number;
-  limit?: number;
-}): string {
-  const query = new URLSearchParams();
-  query.set("kind", params.kind);
-  query.set("dataset", params.dataset);
-  if (params.model) query.set("model", params.model);
-  if (params.engineId) query.set("engine_id", String(params.engineId));
-  if (params.limit) query.set("limit", String(params.limit));
-  return `${API_BASE_URL}/dashboard/export.csv?${query.toString()}`;
+/** Download a CSV export. A plain link cannot be used because it cannot send the API key. */
+export async function downloadDashboardCsv(
+  params: EngineQuery & { kind: ExportKind },
+): Promise<void> {
+  const response = await request(
+    "/dashboard/export.csv",
+    { kind: params.kind, ...engineQuery(params) },
+    params.signal,
+  );
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `dashboard_${params.kind}_${params.dataset}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
 }

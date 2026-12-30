@@ -9,6 +9,7 @@ Tests the finetune.py workflow end-to-end:
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ from src.models.transfer_learning.finetune import (
 from src.utils.helpers import set_global_seed
 
 
-def test_transfer_learning_e2e() -> None:
+def test_transfer_learning_e2e(tmp_path: Path) -> None:
     """End-to-end transfer learning test."""
     set_global_seed(42)
 
@@ -39,6 +40,7 @@ def test_transfer_learning_e2e() -> None:
         source_results = run_training_pipeline(
             file_path=f"data/raw/train_{source_dataset}.txt",
             dataset_tag=source_dataset,
+            output_dir=tmp_path,  # never write test models where the API serves from
             window_size=30,
             epochs=20,  # Short for testing
             lr=0.001,
@@ -94,4 +96,5 @@ def test_transfer_learning_e2e() -> None:
 
 
 if __name__ == "__main__":
-    test_transfer_learning_e2e()
+    with tempfile.TemporaryDirectory() as folder:
+        test_transfer_learning_e2e(Path(folder))

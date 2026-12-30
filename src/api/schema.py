@@ -89,7 +89,7 @@ class DashboardKPI(BaseModel):
 	model_config = ConfigDict(extra="forbid")
 
 	label: str
-	value: float
+	value: float | None
 	sub: str
 	color: str
 
@@ -113,7 +113,7 @@ class DashboardEngineCard(BaseModel):
 	engine_id: int
 	rul: float
 	status: Literal["healthy", "warning", "critical"]
-	trend: float
+	trend: float | None
 
 
 class DashboardSensorCard(BaseModel):
@@ -136,8 +136,8 @@ class DashboardSeriesPoint(BaseModel):
 	model_config = ConfigDict(extra="allow")
 
 	cycle: int
-	ciHigh: float
-	ciLow: float
+	ciHigh: float | None
+	ciLow: float | None
 
 
 class DashboardMetricCard(BaseModel):
@@ -146,32 +146,32 @@ class DashboardMetricCard(BaseModel):
 	model_config = ConfigDict(extra="forbid")
 
 	label: str
-	value: float
+	value: float | None
 	trend: list[float]
 	color: str
 
 
 class DashboardStationarity(BaseModel):
-	"""Stationarity diagnostic summary values."""
+	"""Stationarity diagnostics. A field is None when it could not be computed."""
 
 	model_config = ConfigDict(extra="forbid")
 
-	adf_pvalue: float
-	kpss_pvalue: float
-	adf_status: Literal["stationary", "non-stationary"]
-	kpss_status: Literal["stationary", "non-stationary", "borderline"]
-	acf_lag: int
-	pacf_lag: int
+	adf_pvalue: float | None = None
+	kpss_pvalue: float | None = None
+	adf_status: Literal["stationary", "non-stationary"] | None = None
+	kpss_status: Literal["stationary", "non-stationary", "borderline"] | None = None
+	acf_lag: int | None = None
+	pacf_lag: int | None = None
 
 
 class DashboardModelStat(BaseModel):
-	"""Quick model card values for active model panel."""
+	"""Active model details from its checkpoint. None when there is no checkpoint."""
 
 	model_config = ConfigDict(extra="forbid")
 
-	trained_on: str
-	split: str
-	params: int
+	trained_on: str | None
+	split: str | None
+	params: int | None
 
 
 class DashboardComparisonItem(BaseModel):
@@ -181,7 +181,6 @@ class DashboardComparisonItem(BaseModel):
 
 	name: str
 	rmse: float
-	trend: list[float]
 
 
 class DashboardResidualPoint(BaseModel):
@@ -226,7 +225,7 @@ class DashboardOverviewResponse(BaseModel):
 	active_model: str
 	available_models: list[str]
 	refresh_seconds: int
-	last_refresh_age_seconds: float
+	predictions_age_seconds: float
 	kpis: list[DashboardKPI]
 	fleet_health_score: int
 	fleet_buckets: DashboardFleetBuckets

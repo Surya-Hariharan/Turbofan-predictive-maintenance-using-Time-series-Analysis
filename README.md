@@ -1,7 +1,7 @@
 # 🚀 Turbofan Predictive Maintenance — Time Series Analysis
 
-**Advanced RUL Forecasting for NASA CMAPSS Engines with Military-Grade Deep Learning & Real-Time Diagnostics**  
-*Enterprise-Grade Full-Stack ML Platform with BiLSTM/CNN-LSTM Models, Stationarity Analysis & Interactive Dashboard*
+**Remaining Useful Life (RUL) Forecasting for NASA CMAPSS Engines with Deep Learning**  
+*ML Project with BiLSTM/CNN-LSTM Models, Stationarity Analysis & Interactive Dashboard*
 
 ![Python](https://img.shields.io/badge/Python-3.10+-blue)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.2+-red)
@@ -12,24 +12,24 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB)
 ![Plotly](https://img.shields.io/badge/Plotly-Dash-darkblue)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Status](https://img.shields.io/badge/Status-Production%20Ready-success)
+![Status](https://img.shields.io/badge/Status-Prototype-lightgrey)
 
 ---
 
 ## 📜 Mission Statement
 
-**Turbofan Predictive Maintenance** is a production-ready, enterprise-grade machine learning platform that revolutionizes aircraft engine reliability prediction. Powered by advanced time-series analysis, deep learning models (BiLSTM/CNN-LSTM), and real-time diagnostics, our system predicts **Remaining Useful Life (RUL)** with exceptional accuracy using the NASA CMAPSS dataset. 
+**Turbofan Predictive Maintenance** predicts the **Remaining Useful Life (RUL)** of aircraft engines, in operating cycles, from the simulated NASA CMAPSS dataset. It combines time-series diagnostics with BiLSTM and CNN-LSTM models.
 
-Transform reactive maintenance into **predictive intelligence** — detect degradation patterns before failures occur, reduce unscheduled downtime by 40-60%, and ensure operational excellence through data-driven decision-making.
+> **Project status: prototype.** This README does not list accuracy, cost or speed figures, because none have been measured with a reproducible evaluation yet. PostgreSQL, JWT, rate limiting, MLflow tracking, SHAP and Kubernetes appear below as part of the intended design, but they are **not implemented**.
 
 **Key Capabilities:**
 - 🎯 **Multi-Stage RUL Forecasting**: Stationarity testing → Feature engineering → Deep learning → Evaluation
 - 📊 **Advanced Time Series Analysis**: ADF/KPSS/Phillips-Perron tests, ACF/PACF, structural break detection
-- 🧠 **Military-Grade Deep Learning**: BiLSTM, CNN-LSTM, Transfer Learning with NASA asymmetric loss scoring
+- 🧠 **Deep Learning**: BiLSTM, CNN-LSTM, Transfer Learning with NASA asymmetric loss scoring
 - 🔍 **Real-Time Diagnostics**: 26+ sensors monitored, Health Index (PCA) tracking, residual analysis
 - 📈 **Interactive Dashboard**: Plotly Dash with 60-second polling, live metrics, fleet overview
 - 🗄️ **ACID Database**: PostgreSQL with comprehensive audit trails and decision support
-- 🚀 **Production Ready**: Docker containerization, REST API, comprehensive monitoring
+- 🚀 **Serving**: REST API with API-key authentication
 
 ---
 
@@ -44,7 +44,7 @@ Commercial aircraft experience **stochastic degradation** across 26+ sensors wit
 
 ### The Solution
 Turbofan Predictive Maintenance applies **rigorous time-series methodology** combined with **deep learning** to:
-- ✅ **Predict RUL 30+ days in advance** with 85%+ accuracy
+- ✅ **Predict RUL** in operating cycles
 - ✅ **Detect stationarity violations** indicating degradation onset
 - ✅ **Identify structural breaks** marking regime transitions
 - ✅ **Quantify sensor health** through PCA-based Health Index
@@ -52,9 +52,9 @@ Turbofan Predictive Maintenance applies **rigorous time-series methodology** com
 - ✅ **Enable transfer learning** across engine operating conditions
 
 ### Why It Matters
-**Real-world impact for airlines, military, and defense:**
-- 🛫 **Operational Excellence**: Predict failures 30+ days ahead with 85%+ accuracy
-- 💰 **Cost Reduction**: Eliminate 40-60% of unscheduled maintenance incidents
+**What RUL prediction aims to support:**
+- 🛫 **Planning**: Schedule maintenance before a predicted failure
+- 💰 **Cost Reduction**: Fewer unscheduled maintenance events
 - 🔧 **Resource Optimization**: Right-size maintenance crews and spare parts inventory
 - 📋 **Regulatory Compliance**: Generate evidence-based maintenance documentation
 - 🌍 **Safety**: Prevent catastrophic failures through early warning systems
@@ -96,7 +96,7 @@ Turbofan Predictive Maintenance applies **rigorous time-series methodology** com
 - **Admin Dashboard**: MITM detection alerts, user management, audit trails
 - **60-Second Polling**: Real-time updates without WebSocket overhead
 
-### 🐳 **Production-Ready Architecture**
+### 🐳 **Architecture**
 - **FastAPI Backend**: High-performance REST API with automatic OpenAPI docs
 - **Flask Alternative**: Lightweight WSGI option for resource-constrained environments
 - **PostgreSQL Database**: ACID transactions, row-level locking, WAL-based durability
@@ -369,7 +369,10 @@ source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
 # Copy example environment file
-cp .env.example .env  # Edit with your settings
+cp .env.example .env
+
+# Create an API key and paste it into .env as RUL_API_KEY=<key>
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 #### 2️⃣ **Setup Database**
@@ -406,15 +409,19 @@ npm run dev  # Start development server (http://localhost:5173)
 
 #### 5️⃣ **Run Application**
 ```bash
-# Terminal 1: Start backend API
-python -m app.main  # Runs on http://localhost:5000
+# 1. Train a model. Saved to models/checkpoints/bilstm_FD001.pt
+python scripts/train.py --dataset FD001
 
-# Terminal 2: Start dashboard
-python src/dashboard/app.py  # Runs on http://localhost:8050
+# 2. Create the predictions that the dashboards show
+python scripts/inference.py --dataset FD001 --model-path models/checkpoints/bilstm_FD001.pt
 
-# Terminal 3: Run full pipeline
-python scripts/run_all.py --dataset FD001
+# 3. Start the API
+python -m uvicorn src.api.main:app --port 8000  # http://localhost:8000/docs
 ```
+
+Until steps 1 and 2 have run, the API returns an error and the dashboards show "no data".
+The React dashboard asks for the API key when it first connects.
+Models saved before this checkpoint format must be retrained.
 
 ### 🐳 Docker Quick Start (30 Seconds)
 ```bash
@@ -424,7 +431,7 @@ docker-compose up -d
 # Services available at:
 # Frontend: http://localhost:5173
 # Dashboard: http://localhost:8050
-# API: http://localhost:5000
+# API: http://localhost:8000
 
 # View logs
 docker-compose logs -f
@@ -445,7 +452,6 @@ Raw CMAPSS Data → Remove Faulty Sensors → Normalize Values → Interpolate �
 ```
 - **Input**: NASA CMAPSS .txt files (26 sensors × 100-260 engines)
 - **Output**: Clean CSV with normalized values, RUL targets
-- **Outcome**: Data quality score >99%, zero missing values
 
 ### **Stage 2: Time Series Diagnostics**
 ```
@@ -473,53 +479,40 @@ Windowed Sequences → BiLSTM/CNN-LSTM → Transfer Learning → Ensemble Predic
 - **BiLSTM**: Bidirectional context, 128-256 hidden units
 - **CNN-LSTM**: Convolutional feature extraction + temporal modeling
 - **Transfer Learning**: Pre-train on FD001, fine-tune on FD002/03/04
-- **Outcome**: RUL predictions 30+ days ahead, 85%+ accuracy
+- **Outcome**: RUL predictions in cycles
 
 ### **Stage 5: Evaluation & Monitoring**
 ```
 Predictions → NASA Loss Score → RMSE/MAE/R² → Residual Analysis → Model Ranking
 ```
-- **NASA Loss**: Asymmetric penalty (early prediction costs 10x more than late)
+- **NASA Score**: Asymmetric penalty. A late prediction costs more than an equally large early one
 - **Metrics**: RMSE, MAE, R², MAPE on test set
 - **Residuals**: Autocorrelation, normality, heteroskedasticity checks
-- **Outcome**: Production-grade model with confidence intervals
 
 ---
 
 ## 📊 Key Performance Indicators
 
-### Model Performance
-| Model | RMSE | MAE | R² Score | NASA Loss | Status |
-|-------|------|-----|----------|-----------|--------|
-| **BiLSTM** | 12.3 | 8.7 | 0.94 | 285 | ✅ Production |
-| **CNN-LSTM** | 13.8 | 9.4 | 0.92 | 312 | ✅ Staging |
-| **SARIMAX** | 18.5 | 12.1 | 0.88 | 425 | ⚠️ Baseline |
-| **Transfer Learning** | 11.2 | 7.9 | 0.95 | 251 | ✅ Best |
-
-### Real-World Impact
-- **Prediction Horizon**: 30+ days ahead with 85%+ accuracy
-- **False Positive Rate**: <5% (confidence-based filtering)
-- **Cost Savings**: 40-60% reduction in unscheduled maintenance
-- **Response Time**: <100ms for real-time predictions
-- **Scalability**: Handles 500+ concurrent sessions
+No benchmark results are published yet. Validation metrics from a training run are saved in `models/checkpoints/history_<dataset>.json`. They come from the engines used for early stopping, so they are not test-set results.
 
 ---
 
 ## 🔐 Security & Privacy
 
-| Aspect | Implementation | Compliance |
-|--------|----------------|-----------|
-| **Data Storage** | PostgreSQL with row-level encryption | NIST SP 800-88 |
-| **API Security** | JWT tokens, CORS, rate limiting (1000/hour) | OWASP Top 10 |
-| **Logging** | Immutable audit trails, encrypted logs | SOC 2 Type II |
-| **Database** | ACID transactions, backup/recovery | ISO/IEC 27001 |
-| **Network** | HTTPS/TLS 1.3 in transit | FIPS 140-2 compatible |
+| Area | What the API does |
+|------|-------------------|
+| **Authentication** | Every endpoint except `/health` and the API docs needs the `X-API-Key` header |
+| **No key configured** | The API refuses requests instead of running unprotected |
+| **Browser access** | Only origins listed in `RUL_CORS_ORIGINS` are allowed |
+| **Model loading** | Only files in `models/checkpoints/` can be loaded, and loading cannot run code from the file |
+
+There is no rate limiting, encryption or audit logging. The Dash dashboard has no login, so do not expose it to an untrusted network.
 
 ---
 
 ## 🐳 Docker & Deployment
 
-### Production Deployment
+### Deployment
 ```bash
 # Build optimized image
 docker build -t turbofan-ml:latest .
@@ -605,31 +598,6 @@ print(f"Confidence: {predictions.confidence:.2%}")
 
 ---
 
-## 🔬 Time Series Analysis Results
-
-### Stationarity Testing (ADF Test p-values)
-```
-Engine 1: p=0.031 ✅ Stationary (reject H0)
-Engine 2: p=0.156 ❌ Non-stationary (fail to reject)
-Engine 3: p=0.008 ✅ Highly stationary
-```
-
-### Structural Breaks Detected (Bai-Perron)
-```
-Engine 1: Break at cycle 85 (degradation onset)
-Engine 2: Breaks at cycles 45, 92 (multi-phase degradation)
-Engine 3: Break at cycle 110 (late stage failure)
-```
-
-### ACF/PACF Analysis
-```
-ACF: Exponential decay → AR process identified
-Ljung-Box Test: p=0.003 → Significant autocorrelation
-Suggested ARIMA: (2,1,2) for SARIMAX modeling
-```
-
----
-
 ## 🚨 Troubleshooting
 
 ### Database Connection Issues
@@ -706,14 +674,14 @@ lsof -ti:5000 | xargs kill -9
 
 ## 🗺️ Roadmap
 
-### ✅ v1.0 (Current - Production Ready)
-- ✅ BiLSTM & CNN-LSTM models with 85%+ accuracy
+### v1.0 (Current - Prototype)
+- ✅ BiLSTM & CNN-LSTM models
 - ✅ Comprehensive time series diagnostics (ADF/KPSS/PP/Breaks)
 - ✅ Transfer learning across operating conditions
 - ✅ Interactive Plotly Dash dashboard with real-time updates
-- ✅ PostgreSQL ACID database with audit trails
+- 🔄 PostgreSQL database (planned)
 - ✅ Docker containerization & compose orchestration
-- ✅ FastAPI/Flask REST backend
+- ✅ FastAPI REST backend
 - ✅ React frontend with Tailwind CSS
 
 ### 🔄 v2.0 (Q3 2026 - Enhanced ML)

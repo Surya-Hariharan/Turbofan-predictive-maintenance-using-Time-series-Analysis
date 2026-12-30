@@ -115,7 +115,23 @@ def _train_target_model(
 	)
 
 	checkpoint_path = DEFAULT_CHECKPOINT_DIR / f"finetuned_{model_type.lower()}_{target_dataset}.pt"
-	save_pretrained(model, scaler, checkpoint_path)
+	save_pretrained(
+		model,
+		scaler,
+		checkpoint_path,
+		metadata={
+			"dataset": target_dataset,
+			"window_size": window_size,
+			"max_rul": DEFAULT_MAX_RUL,
+			"val_ratio": val_ratio,
+			"random_state": random_state,
+			"loss": "mse",
+			"use_kalman": use_kalman,
+			"kalman_process_variance": kalman_process_variance,
+			"kalman_measurement_variance": kalman_measurement_variance,
+			"pretrained_from": pretrained_path.name if pretrained_path is not None else None,
+		},
+	)
 	metrics.update(
 		{
 			"dataset": target_dataset,

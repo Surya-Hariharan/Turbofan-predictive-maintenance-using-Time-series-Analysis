@@ -32,7 +32,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model-path",
         required=True,
-        help="Path to saved model checkpoint (e.g., models/lstm/bilstm_FD001.pt)",
+        help="Path to saved model checkpoint (e.g., models/checkpoints/bilstm_FD001.pt)",
     )
     parser.add_argument(
         "--model-type",

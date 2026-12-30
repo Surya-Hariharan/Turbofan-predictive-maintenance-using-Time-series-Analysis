@@ -8,9 +8,9 @@ import plotly.express as px
 import plotly.graph_objects as go
 from dash import Input, Output
 
+from src.dashboard.callbacks._empty import NO_VALUE, empty_figure
 from src.dashboard.utils import (
 	compute_fleet_summary,
-	load_model_comparison_table,
 	load_predictions,
 )
 
@@ -77,14 +77,17 @@ def register_fleet_callbacks(app):
 		latest = _latest_per_engine(predictions)
 		summary = compute_fleet_summary(predictions)
 
-		kpi_total = f"{summary.get('total_engines', 0):,}"
-		kpi_critical = f"{summary.get('critical_engines', 0):,}"
-		kpi_avg = f"{summary.get('average_rul', 0.0):.1f}"
-		kpi_nasa = f"{summary.get('best_model_nasa_score', 0.0):.2f}"
+		def kpi(name: str, fmt: str) -> str:
+			value = summary[name]
+			return NO_VALUE if value is None else format(value, fmt)
+
+		kpi_total = kpi("total_engines", ",")
+		kpi_critical = kpi("critical_engines", ",")
+		kpi_avg = kpi("average_rul", ".1f")
+		kpi_nasa = kpi("best_model_nasa_score", ".2f")
 
 		if latest.empty:
-			empty_fig = _figure_template(go.Figure())
-			empty_fig.add_annotation(text="No prediction artifacts found", x=0.5, y=0.5, showarrow=False)
+			empty_fig = empty_figure("No predictions for this model and dataset. Run scripts/inference.py first.")
 			return kpi_total, kpi_critical, kpi_avg, kpi_nasa, empty_fig, empty_fig, empty_fig
 
 		# Build heatmap

@@ -43,14 +43,19 @@ class NASALoss(nn.Module):
     late predictions are dangerous.
     
         For d = y_pred - y_true:
-        - Early (d < 0): penalty = exp(d/13) - 1 → values in (-1, 0)
-            e.g., d=-10 → exp(-0.77)-1 ≈ -0.54; d=-1 → exp(-0.077)-1 ≈ -0.07
-        - Late (d >= 0): penalty = exp(d/10) - 1 → larger values penalized more
+        - Early (d < 0): penalty = exp(-d/13) - 1
+            e.g., d=-10 → exp(0.77)-1 ≈ 1.16; d=-1 → exp(0.077)-1 ≈ 0.08
+        - Late (d >= 0): penalty = exp(d/10) - 1
             e.g., d=10 → exp(1.0)-1 ≈ 1.72; d=1 → exp(0.1)-1 ≈ 0.11
     
-    This formula is identical to the evaluation nasa_score() function and
-    implements the official NASA PCoE asymmetric scoring specification.
+    The penalty is never negative and is zero only for a perfect prediction.
+    The result equals nasa_score() divided by the number of samples, as long as
+    no exponent exceeds MAX_EXPONENT (errors beyond roughly 300 cycles).
     """
+
+    # Keeps exp() finite in float32 while leaving realistic RUL errors unclamped.
+    MAX_EXPONENT = 30.0
+
     def __init__(self, early_penalty: float = 13.0, late_penalty: float = 10.0):
         super().__init__()
         self.early_penalty = early_penalty
@@ -58,13 +63,10 @@ class NASALoss(nn.Module):
 
     def forward(self, y_pred: torch.Tensor, y_true: torch.Tensor) -> torch.Tensor:
         d = y_pred - y_true
-        # Apply asymmetric exponential penalty
-        loss = torch.where(
-            d < 0,
-            torch.exp(d / self.early_penalty) - 1,
-            torch.exp(d / self.late_penalty) - 1
-        )
-        return torch.mean(loss)
+        # Select the exponent first: calling exp() in both branches of
+        # torch.where can overflow in the unused branch and give NaN gradients.
+        exponent = torch.where(d < 0, -d / self.early_penalty, d / self.late_penalty)
+        return torch.mean(torch.expm1(exponent.clamp(max=self.MAX_EXPONENT)))
 
 
 def train_model(
@@ -76,10 +78,10 @@ def train_model(
     batch_size: int = 64,
     lr: float = 0.001,
     patience: int = 10,
-    use_nasa_loss: bool = True,
+    use_nasa_loss: bool = False,
     verbose: bool = True,
 ) -> tuple[BiLSTMModel, dict[str, list[float]]]:
-    """Train BiLSTM model with early stopping and optional NASA asymmetric loss."""
+    """Train BiLSTM model with early stopping. Uses MSE unless use_nasa_loss is set."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     # Data preparation

@@ -3,24 +3,13 @@
 from __future__ import annotations
 
 from collections import deque
-from pathlib import Path
 
 import numpy as np
 import torch
 import torch.nn as nn
 
 from src.api.schema import SensorReading
-from src.models.transfer_learning.pretrain import load_pretrained
 from src.utils.config_loader import load_config
-
-
-def load_model_for_serving(model_path: Path, model_type: str) -> nn.Module:
-	"""Load a trained model checkpoint for API serving."""
-	model, scaler = load_pretrained(path=model_path, model_type=model_type)
-	setattr(model, "_serving_scaler", scaler)
-	setattr(model, "_model_type", model_type)
-	model.eval()
-	return model
 
 
 def preprocess_sensor_reading(reading: SensorReading, scaler) -> np.ndarray:

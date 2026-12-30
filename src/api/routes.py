@@ -2,19 +2,19 @@
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from collections import deque
 from datetime import datetime, timezone
 from io import StringIO
-from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 import numpy as np
 import pandas as pd
-from statsmodels.tsa.stattools import adfuller, kpss
+from statsmodels.tsa.stattools import adfuller, kpss, pacf
 
 from src.api.schema import (
 	BatchPredictionRequest,
@@ -41,38 +41,94 @@ from src.api.schema import (
 	RULPrediction,
 	SensorReading,
 )
+from src.api.security import require_api_key
 from src.api.utils import (
 	build_confidence_interval,
 	classify_regime,
-	load_model_for_serving,
 	predict_rul,
 	preprocess_sensor_reading,
 )
 from src.dashboard.utils import (
+	DATASETS,
+	MODEL_TYPES,
 	compute_fleet_summary,
+	find_prediction_file,
 	load_model_comparison_table,
 	load_predictions,
 	load_sensor_data,
 )
+from src.evaluation.nasa_score import nasa_score
+from src.models.checkpoint import CheckpointFormatError, load_checkpoint, read_checkpoint_info
+from src.utils.config_loader import get_checkpoint_dir
 
 
-router = APIRouter()
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CHECKPOINT_DIR = REPO_ROOT / "models" / "checkpoints"
+logger = logging.getLogger(__name__)
+
+public_router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_api_key)])
+CHECKPOINT_DIR = get_checkpoint_dir()
 
 
-def _infer_model_type_from_name(model_name: str) -> str:
-	name = model_name.lower()
-	if "cnn_lstm" in name:
-		return "cnn_lstm"
-	if "bilstm" in name:
-		return "bilstm"
-	return "bilstm"
+def _available_models() -> list[str]:
+	"""Names of the checkpoint files that may be served."""
+	return sorted(path.name for path in CHECKPOINT_DIR.glob("*.pt") if path.is_file())
 
 
-def _available_models() -> list[Path]:
-	CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
-	return sorted(CHECKPOINT_DIR.glob("*.pt"))
+def load_serving_model(state: Any, model_name: str) -> None:
+	"""Load a listed checkpoint and make it the active model.
+
+	The name must exactly match a file in the checkpoint directory. It is
+	checked before any path is built, so paths such as "../x.pt" never reach
+	the file system.
+	"""
+	if model_name not in _available_models():
+		raise HTTPException(status_code=404, detail="Unknown model. See /models for available names.")
+	try:
+		model, scaler, info = load_checkpoint(CHECKPOINT_DIR / model_name)
+	except (CheckpointFormatError, OSError) as exc:
+		logger.error("Could not load checkpoint %s: %s", model_name, exc)
+		raise HTTPException(
+			status_code=503,
+			detail="This model file cannot be loaded. Retrain it with scripts/train.py.",
+		) from exc
+	state.model = model
+	state.scaler = scaler
+	state.model_name = model_name
+	state.model_type = info["model_type"]
+
+
+def _validated_dataset(dataset: str) -> str:
+	"""Return a known dataset name or raise 404."""
+	normalized = dataset.upper().strip()
+	if normalized not in DATASETS:
+		raise HTTPException(status_code=404, detail=f"Unknown dataset. Use one of: {', '.join(DATASETS)}")
+	return normalized
+
+
+def _validated_model(request: Request, model: str | None) -> str:
+	"""Return a known model type or checkpoint name or raise 404."""
+	name = (model or request.app.state.model_name or "bilstm").strip()
+	if name.lower() in MODEL_TYPES:
+		return name.lower()
+	if name in _available_models():
+		return name
+	raise HTTPException(status_code=404, detail="Unknown model. See /models for available names.")
+
+
+def _model_stats(model_name: str) -> DashboardModelStat:
+	"""Describe a model from its checkpoint. Fields are None if there is none."""
+	if model_name in _available_models():
+		try:
+			info = read_checkpoint_info(CHECKPOINT_DIR / model_name)
+		except (CheckpointFormatError, OSError) as exc:
+			logger.error("Could not read checkpoint %s: %s", model_name, exc)
+		else:
+			val_ratio = info.get("val_ratio")
+			split = None
+			if val_ratio is not None:
+				split = f"{round((1 - val_ratio) * 100)}/{round(val_ratio * 100)} by engine"
+			return DashboardModelStat(trained_on=info.get("dataset"), split=split, params=info["n_parameters"])
+	return DashboardModelStat(trained_on=None, split=None, params=None)
 
 
 def _status_from_rul(rul_value: float) -> str:
@@ -87,130 +143,81 @@ def _engine_label(engine_id: int) -> str:
 	return f"FD-{engine_id:03d}"
 
 
-def _safe_float(value: Any, fallback: float = 0.0) -> float:
-	try:
-		if value is None:
-			return fallback
-		result = float(value)
-		if np.isnan(result) or np.isinf(result):
-			return fallback
-		return result
-	except (TypeError, ValueError):
-		return fallback
-
-
 def _metric_history(predictions_df: pd.DataFrame, label: str, points: int = 6) -> list[float]:
-	if predictions_df.empty:
-		return [0.0] * points
+	"""Metric over all predictions up to increasing cycle cut-offs.
 
-	base = predictions_df.copy()
-	if "rul_true" not in base.columns:
-		base["rul_true"] = np.nan
-	if "rul_pred" not in base.columns:
-		base["rul_pred"] = np.nan
+	Cut-offs where the metric cannot be computed are left out, so the result is
+	empty when there are no true RUL values.
+	"""
+	if "rul_true" not in predictions_df.columns:
+		return []
+	scored = predictions_df.dropna(subset=["rul_true", "rul_pred"])
+	if scored.empty:
+		return []
 
-	base = base.sort_values("cycle")
-	cycle_max = int(base["cycle"].max()) if "cycle" in base.columns else 0
-	if cycle_max <= 0:
-		return [0.0] * points
-
-	step_cycles = np.linspace(max(1, cycle_max // points), cycle_max, num=points, dtype=int)
+	cycle_max = int(scored["cycle"].max())
 	series: list[float] = []
-	for cutoff in step_cycles:
-		slice_df = base[base["cycle"] <= cutoff]
-		slice_df = slice_df.dropna(subset=["rul_true", "rul_pred"])
-		if slice_df.empty:
-			series.append(0.0)
+	for cutoff in np.linspace(max(1, cycle_max // points), cycle_max, num=points, dtype=int):
+		window = scored[scored["cycle"] <= cutoff]
+		if window.empty:
 			continue
-
-		errors = (slice_df["rul_pred"] - slice_df["rul_true"]).to_numpy(dtype=np.float64)
+		errors = (window["rul_pred"] - window["rul_true"]).to_numpy(dtype=np.float64)
 		if label == "RMSE":
 			value = float(np.sqrt(np.mean(np.square(errors))))
 		elif label == "MAE":
 			value = float(np.mean(np.abs(errors)))
 		elif label == "R²":
-			truth = slice_df["rul_true"].to_numpy(dtype=np.float64)
+			truth = window["rul_true"].to_numpy(dtype=np.float64)
 			tss = float(np.sum(np.square(truth - np.mean(truth))))
-			rss = float(np.sum(np.square(errors)))
-			value = 0.0 if tss <= 0 else 1.0 - (rss / tss)
+			if tss <= 0:
+				continue
+			value = 1.0 - float(np.sum(np.square(errors))) / tss
 		elif label == "NASA":
-			late = np.exp(np.clip(errors, a_min=0.0, a_max=None) / 10.0) - 1.0
-			early = np.exp(np.clip(-errors, a_min=0.0, a_max=None) / 13.0) - 1.0
-			value = float(np.sum(late + early))
+			value = float(nasa_score(window["rul_true"].to_numpy(), window["rul_pred"].to_numpy()))
 		else:
-			value = 0.0
+			raise ValueError(f"Unknown metric: {label}")
 		series.append(value)
-
 	return series
 
 
 def _stationarity_payload(sensor_df: pd.DataFrame) -> DashboardStationarity:
-	if sensor_df.empty or "sensor_2" not in sensor_df.columns:
-		return DashboardStationarity(
-			adf_pvalue=1.0,
-			kpss_pvalue=1.0,
-			adf_status="non-stationary",
-			kpss_status="stationary",
-			acf_lag=0,
-			pacf_lag=0,
-		)
+	"""Run stationarity tests on sensor_2, leaving out anything not computable."""
+	series = pd.to_numeric(sensor_df["sensor_2"], errors="coerce").dropna().to_numpy(dtype=np.float64)
+	if series.size < 24 or np.ptp(series) == 0:
+		return DashboardStationarity()
 
-	series = sensor_df["sensor_2"].dropna().to_numpy(dtype=np.float64)
-	if series.size < 24:
-		return DashboardStationarity(
-			adf_pvalue=1.0,
-			kpss_pvalue=1.0,
-			adf_status="non-stationary",
-			kpss_status="borderline",
-			acf_lag=0,
-			pacf_lag=0,
-		)
+	result = DashboardStationarity()
+	try:
+		result.adf_pvalue = float(adfuller(series, autolag="AIC")[1])
+		result.adf_status = "stationary" if result.adf_pvalue < 0.05 else "non-stationary"
+	except Exception:
+		logger.warning("ADF test failed", exc_info=True)
 
 	try:
-		adf_pvalue = float(adfuller(series, autolag="AIC")[1])
+		result.kpss_pvalue = float(kpss(series, regression="c", nlags="auto")[1])
+		if result.kpss_pvalue < 0.05:
+			result.kpss_status = "non-stationary"
+		elif result.kpss_pvalue < 0.1:
+			result.kpss_status = "borderline"
+		else:
+			result.kpss_status = "stationary"
 	except Exception:
-		adf_pvalue = 1.0
+		logger.warning("KPSS test failed", exc_info=True)
 
-	try:
-		kpss_pvalue = float(kpss(series, regression="c", nlags="auto")[1])
-	except Exception:
-		kpss_pvalue = 1.0
-
-	acf_lag = 0
-	pacf_lag = 0
+	max_lag = min(20, series.size // 2 - 1)
 	centered = series - np.mean(series)
-	denom = np.dot(centered, centered)
-	if denom > 0:
-		correlations: list[float] = []
-		max_lag = min(20, centered.size - 2)
-		for lag in range(1, max_lag + 1):
-			numerator = np.dot(centered[:-lag], centered[lag:])
-			correlations.append(float(numerator / denom))
-		if correlations:
-			acf_lag = int(np.argmax(np.abs(correlations))) + 1
-			pacf_lag = max(1, min(5, acf_lag // 2 + 1))
-
-	if kpss_pvalue < 0.05:
-		kpss_status = "non-stationary"
-	elif kpss_pvalue < 0.1:
-		kpss_status = "borderline"
-	else:
-		kpss_status = "stationary"
-
-	return DashboardStationarity(
-		adf_pvalue=adf_pvalue,
-		kpss_pvalue=kpss_pvalue,
-		adf_status="stationary" if adf_pvalue < 0.05 else "non-stationary",
-		kpss_status=kpss_status,
-		acf_lag=acf_lag,
-		pacf_lag=pacf_lag,
-	)
+	autocorrelation = [np.dot(centered[:-lag], centered[lag:]) for lag in range(1, max_lag + 1)]
+	result.acf_lag = int(np.argmax(np.abs(autocorrelation))) + 1
+	try:
+		result.pacf_lag = int(np.argmax(np.abs(pacf(series, nlags=max_lag)[1:]))) + 1
+	except Exception:
+		logger.warning("PACF failed", exc_info=True)
+	return result
 
 
 def _load_prediction_frame(dataset: str, model: str) -> pd.DataFrame:
-	predictions_df = load_predictions(dataset=dataset, model=model).copy()
-	if predictions_df.empty:
-		return predictions_df
+	"""Load saved predictions, or raise 404 when there are none."""
+	predictions_df = load_predictions(dataset=dataset, model=model)
 	predictions_df["engine_id"] = pd.to_numeric(predictions_df["engine_id"], errors="coerce")
 	predictions_df["cycle"] = pd.to_numeric(predictions_df["cycle"], errors="coerce")
 	predictions_df["rul_pred"] = pd.to_numeric(predictions_df["rul_pred"], errors="coerce")
@@ -219,15 +226,30 @@ def _load_prediction_frame(dataset: str, model: str) -> pd.DataFrame:
 	predictions_df["cycle"] = predictions_df["cycle"].astype(int)
 	if "rul_true" in predictions_df.columns:
 		predictions_df["rul_true"] = pd.to_numeric(predictions_df["rul_true"], errors="coerce")
+	if predictions_df.empty:
+		raise HTTPException(
+			status_code=404,
+			detail=f"No predictions saved for {model} on {dataset}. Run scripts/inference.py first.",
+		)
 	return predictions_df
+
+
+def _comparison_rows(dataset: str) -> pd.DataFrame:
+	"""Saved comparison results for a dataset that include an RMSE, best first."""
+	table = load_model_comparison_table()
+	table = table[table["Dataset"].astype(str).str.upper() == dataset].copy()
+	table["RMSE"] = pd.to_numeric(table["RMSE"], errors="coerce")
+	return table.dropna(subset=["RMSE"]).sort_values("RMSE")
+
+
+def _comparison_items(rows: pd.DataFrame) -> list[DashboardComparisonItem]:
+	return [DashboardComparisonItem(name=str(row["Model"]), rmse=float(row["RMSE"])) for _, row in rows.iterrows()]
 
 
 def _resolve_engine_id(predictions_df: pd.DataFrame, engine_id: int | None) -> int:
 	if engine_id is not None:
 		return int(engine_id)
 	latest = predictions_df.sort_values(["engine_id", "cycle"]).groupby("engine_id", as_index=False).tail(1)
-	if latest.empty:
-		return 1
 	return int(latest.sort_values("rul_pred").iloc[0]["engine_id"])
 
 
@@ -283,33 +305,22 @@ def _append_history(request: Request, prediction: RULPrediction) -> None:
 
 
 def _ensure_model_loaded(request: Request, model_name: str | None = None) -> tuple[Any, str, Any]:
-	loaded_name = request.app.state.model_name
-	target_name = model_name or loaded_name
+	state = request.app.state
+	target_name = model_name or state.model_name
 	if not target_name:
-		raise HTTPException(status_code=503, detail="No model configured for serving")
-
-	if loaded_name != target_name or request.app.state.model is None:
-		model_path = CHECKPOINT_DIR / target_name
-		if not model_path.exists():
-			raise HTTPException(status_code=404, detail=f"Model not found: {target_name}")
-		model_type = _infer_model_type_from_name(target_name)
-		model = load_model_for_serving(model_path=model_path, model_type=model_type)
-		request.app.state.model = model
-		request.app.state.model_name = target_name
-		request.app.state.model_type = model_type
-		request.app.state.scaler = getattr(model, "_serving_scaler", None)
-
-	if request.app.state.scaler is None:
-		raise HTTPException(status_code=500, detail="Loaded model does not have a serving scaler")
-
-	return request.app.state.model, request.app.state.model_type, request.app.state.scaler
+		raise HTTPException(status_code=503, detail="No model is loaded. Train one with scripts/train.py.")
+	if state.model is None or state.model_name != target_name:
+		load_serving_model(state, target_name)
+	return state.model, state.model_type, state.scaler
 
 
 def _predict_for_reading(request: Request, reading: SensorReading, model_name: str | None = None) -> RULPrediction:
 	model, model_type, scaler = _ensure_model_loaded(request, model_name=model_name)
+	start = time.perf_counter()
 	reading_array = preprocess_sensor_reading(reading, scaler=scaler)
 	window_buffer = _get_or_create_buffer(request, reading.engine_id)
 	rul_pred = predict_rul(model=model, reading_array=reading_array, window_buffer=window_buffer)
+	request.app.state.latencies_ms.append((time.perf_counter() - start) * 1000.0)
 	regime = classify_regime(rul_pred)
 	confidence_interval = build_confidence_interval(rul_pred=rul_pred, model_type=model_type)
 
@@ -325,7 +336,7 @@ def _predict_for_reading(request: Request, reading: SensorReading, model_name: s
 	return prediction
 
 
-@router.get("/health", response_model=HealthCheckResponse)
+@public_router.get("/health", response_model=HealthCheckResponse)
 def health(request: Request) -> HealthCheckResponse:
 	"""Return health state for the serving API."""
 	start_time = float(request.app.state.start_time)
@@ -375,7 +386,7 @@ def engine_history(
 @router.get("/models", response_model=list[str])
 def models() -> list[str]:
 	"""List available checkpoint models for serving."""
-	return [path.name for path in _available_models()]
+	return _available_models()
 
 
 @router.get("/dashboard/overview", response_model=DashboardOverviewResponse)
@@ -387,12 +398,10 @@ def dashboard_overview(
 	series_limit: int = Query(default=120, ge=30, le=400),
 ) -> DashboardOverviewResponse:
 	"""Return fully aggregated dashboard payload for the React frontend."""
-	dataset = dataset.upper().strip()
-	active_model = (model or request.app.state.model_name or "bilstm").strip()
+	dataset = _validated_dataset(dataset)
+	active_model = _validated_model(request, model)
 
 	predictions_df = _load_prediction_frame(dataset=dataset, model=active_model)
-	if predictions_df.empty:
-		raise HTTPException(status_code=404, detail="No prediction data available for dashboard")
 
 	latest = (
 		predictions_df.sort_values(["engine_id", "cycle"]).groupby("engine_id", as_index=False).tail(1)
@@ -403,10 +412,10 @@ def dashboard_overview(
 	for _, row in latest.head(limit_engines).iterrows():
 		engine_id = int(row["engine_id"])
 		engine_history = predictions_df[predictions_df["engine_id"] == engine_id].sort_values("cycle")
-		trend = 0.0
+		trend = None
 		if len(engine_history) >= 2:
 			trend = float(engine_history["rul_pred"].iloc[-1] - engine_history["rul_pred"].iloc[-2])
-		rul_value = _safe_float(row["rul_pred"])
+		rul_value = float(row["rul_pred"])
 		engine_cards.append(
 			DashboardEngineCard(
 				id=_engine_label(engine_id),
@@ -429,16 +438,14 @@ def dashboard_overview(
 	fleet_total = max(1, bucket_counts.healthy + bucket_counts.warning + bucket_counts.critical)
 	fleet_health_score = int(round(((bucket_counts.healthy + 0.5 * bucket_counts.warning) / fleet_total) * 100.0))
 
-	latency_ms = 0.0
-	history = request.app.state.prediction_history
-	if isinstance(history, dict) and history:
-		latency_ms = 42.0
+	latencies = request.app.state.latencies_ms
+	latency_ms = float(np.mean(latencies)) if latencies else None
 
 	kpis = [
-		DashboardKPI(label="Total Engines", value=float(fleet_summary.get("total_engines", 0)), sub="fleet active", color="var(--cyan)"),
-		DashboardKPI(label="Critical", value=float(fleet_summary.get("critical_engines", 0)), sub="needs attention", color="var(--danger)"),
-		DashboardKPI(label="Avg RUL", value=float(fleet_summary.get("average_rul", 0.0)), sub="cycles", color="var(--emerald)"),
-		DashboardKPI(label="Inference", value=float(latency_ms), sub="avg latency (ms)", color="var(--purple)"),
+		DashboardKPI(label="Total Engines", value=fleet_summary["total_engines"], sub="fleet active", color="var(--cyan)"),
+		DashboardKPI(label="Critical", value=fleet_summary["critical_engines"], sub="needs attention", color="var(--danger)"),
+		DashboardKPI(label="Avg RUL", value=fleet_summary["average_rul"], sub="cycles", color="var(--emerald)"),
+		DashboardKPI(label="Inference", value=latency_ms, sub="avg latency (ms)", color="var(--purple)"),
 	]
 
 	rul_distribution_series = latest["rul_pred"].to_numpy(dtype=np.float64)
@@ -462,17 +469,16 @@ def dashboard_overview(
 	for cycle, row in pivot.iterrows():
 		point_payload: dict[str, Any] = {
 			"cycle": int(cycle),
-			"ciHigh": 0.0,
-			"ciLow": 0.0,
+			"ciHigh": None,
+			"ciLow": None,
 		}
 		for engine_id in selected_engine_ids:
 			if engine_id in row.index and not pd.isna(row[engine_id]):
 				label = _engine_label(engine_id)
 				point_payload[label] = float(row[engine_id])
 
-		if selected_engine_ids:
-			primary_label = _engine_label(selected_engine_ids[0])
-			primary_value = _safe_float(point_payload.get(primary_label), fallback=0.0)
+		primary_value = point_payload.get(_engine_label(selected_engine_ids[0]))
+		if primary_value is not None:
 			point_payload["ciHigh"] = min(350.0, primary_value + 12.0)
 			point_payload["ciLow"] = max(0.0, primary_value - 12.0)
 
@@ -529,36 +535,17 @@ def dashboard_overview(
 	}
 	model_metrics: list[DashboardMetricCard] = []
 	for metric_label in ["RMSE", "MAE", "R²", "NASA"]:
-		trend = _metric_history(predictions_df, metric_label, points=6)
-		value = trend[-1] if trend else 0.0
+		metric_trend = _metric_history(predictions_df, metric_label, points=6)
 		model_metrics.append(
 			DashboardMetricCard(
 				label=metric_label,
-				value=value,
-				trend=[round(v, 4) for v in trend],
+				value=metric_trend[-1] if metric_trend else None,
+				trend=[round(v, 4) for v in metric_trend],
 				color=metric_colors[metric_label],
 			)
 		)
 
-	comparison_table = load_model_comparison_table()
-	if "Dataset" in comparison_table.columns:
-		comparison_table = comparison_table[comparison_table["Dataset"].astype(str).str.upper() == dataset]
-	comparison_rows = comparison_table.head(3)
-	model_comparison: list[DashboardComparisonItem] = []
-	for _, row in comparison_rows.iterrows():
-		name = str(row.get("Model", "unknown"))
-		rmse = _safe_float(row.get("RMSE"), fallback=0.0)
-		model_comparison.append(
-			DashboardComparisonItem(
-				name=name,
-				rmse=rmse,
-				trend=[rmse * 1.12, rmse * 1.08, rmse * 1.04, rmse * 1.02, rmse * 1.01, rmse],
-			)
-		)
-
-	active_model_row = comparison_table[comparison_table["Model"].astype(str).str.lower() == active_model.lower()]
-	model_params = int(_safe_float(active_model_row["Params"].iloc[0], fallback=2400000.0)) if not active_model_row.empty else 2400000
-	model_stats = DashboardModelStat(trained_on=dataset, split="80/10/10", params=model_params)
+	model_comparison = _comparison_items(_comparison_rows(dataset).head(3))
 
 	residuals: list[DashboardResidualPoint] = []
 	if "rul_true" in predictions_df.columns:
@@ -575,21 +562,18 @@ def dashboard_overview(
 
 	health_index = _build_health_index_points(sensor_df=sensor_df, limit=series_limit)
 
-	available_models = [path.name for path in _available_models()]
-	if not available_models:
-		available_models = [str(name) for name in comparison_table.get("Model", pd.Series([active_model])).dropna().unique()]
-	if active_model not in available_models:
-		available_models.insert(0, active_model)
-
-	last_refresh_age_seconds = max(0.0, time.time() - float(request.app.state.start_time))
+	prediction_file = find_prediction_file(dataset, active_model)
+	if prediction_file is None:
+		raise HTTPException(status_code=404, detail="The prediction file was removed while loading")
+	predictions_age_seconds = max(0.0, time.time() - prediction_file.stat().st_mtime)
 
 	return DashboardOverviewResponse(
 		timestamp=datetime.now(timezone.utc).isoformat(),
 		dataset=dataset,
 		active_model=active_model,
-		available_models=available_models,
+		available_models=_available_models(),
 		refresh_seconds=15,
-		last_refresh_age_seconds=last_refresh_age_seconds,
+		predictions_age_seconds=predictions_age_seconds,
 		kpis=kpis,
 		fleet_health_score=fleet_health_score,
 		fleet_buckets=bucket_counts,
@@ -599,7 +583,7 @@ def dashboard_overview(
 		rul_series=rul_series,
 		sensor_health=sensor_health,
 		model_metrics=model_metrics,
-		model_stats=model_stats,
+		model_stats=_model_stats(active_model),
 		model_comparison=model_comparison,
 		stationarity=_stationarity_payload(sensor_df),
 		residuals=residuals,
@@ -616,19 +600,16 @@ def dashboard_single_engine(
 	limit: int = Query(default=180, ge=30, le=500),
 ) -> DashboardSingleEngineResponse:
 	"""Return single-engine RUL series for tab-level drilldown."""
-	dataset = dataset.upper().strip()
-	active_model = (model or request.app.state.model_name or "bilstm").strip()
+	dataset = _validated_dataset(dataset)
+	active_model = _validated_model(request, model)
 	predictions_df = _load_prediction_frame(dataset=dataset, model=active_model)
-	if predictions_df.empty:
-		raise HTTPException(status_code=404, detail="No prediction data available")
 
 	selected_engine = _resolve_engine_id(predictions_df=predictions_df, engine_id=engine_id)
 	engine_df = predictions_df[predictions_df["engine_id"] == selected_engine].sort_values("cycle").tail(limit)
 	if engine_df.empty:
 		raise HTTPException(status_code=404, detail=f"Engine not found: {selected_engine}")
 
-	model_type = _infer_model_type_from_name(active_model)
-	margin = 12.0 if model_type == "bilstm" else 10.0
+	margin = 10.0 if "cnn_lstm" in active_model.lower() else 12.0
 	points: list[DashboardSingleEnginePoint] = []
 	for _, row in engine_df.iterrows():
 		rul_val = float(row["rul_pred"])
@@ -656,25 +637,11 @@ def dashboard_model_comparison(
 	limit: int = Query(default=3, ge=1, le=10),
 ) -> DashboardModelComparisonResponse:
 	"""Return model comparison data for tab-level drilldown."""
-	dataset = dataset.upper().strip()
-	comparison_table = load_model_comparison_table()
-	if "Dataset" in comparison_table.columns:
-		comparison_table = comparison_table[comparison_table["Dataset"].astype(str).str.upper() == dataset]
-	comparison_rows = comparison_table.sort_values("RMSE").head(limit)
-
-	items: list[DashboardComparisonItem] = []
-	for _, row in comparison_rows.iterrows():
-		name = str(row.get("Model", "unknown"))
-		rmse = _safe_float(row.get("RMSE"), fallback=0.0)
-		items.append(
-			DashboardComparisonItem(
-				name=name,
-				rmse=rmse,
-				trend=[rmse * 1.12, rmse * 1.08, rmse * 1.04, rmse * 1.02, rmse * 1.01, rmse],
-			)
-		)
-
-	return DashboardModelComparisonResponse(dataset=dataset, items=items)
+	dataset = _validated_dataset(dataset)
+	rows = _comparison_rows(dataset)
+	if rows.empty:
+		raise HTTPException(status_code=404, detail=f"No model comparison results saved for {dataset}")
+	return DashboardModelComparisonResponse(dataset=dataset, items=_comparison_items(rows.head(limit)))
 
 
 @router.get("/dashboard/residuals", response_model=DashboardResidualsResponse)
@@ -686,11 +653,9 @@ def dashboard_residuals(
 	limit: int = Query(default=180, ge=30, le=500),
 ) -> DashboardResidualsResponse:
 	"""Return residual series for a selected engine."""
-	dataset = dataset.upper().strip()
-	active_model = (model or request.app.state.model_name or "bilstm").strip()
+	dataset = _validated_dataset(dataset)
+	active_model = _validated_model(request, model)
 	predictions_df = _load_prediction_frame(dataset=dataset, model=active_model)
-	if predictions_df.empty:
-		raise HTTPException(status_code=404, detail="No prediction data available")
 	if "rul_true" not in predictions_df.columns:
 		raise HTTPException(status_code=422, detail="Residuals unavailable: rul_true column missing")
 
@@ -726,12 +691,14 @@ def dashboard_health_index(
 	limit: int = Query(default=180, ge=30, le=500),
 ) -> DashboardHealthIndexResponse:
 	"""Return health index (PC1/PC2/PC3) for a selected engine."""
-	dataset = dataset.upper().strip()
-	active_model = (model or request.app.state.model_name or "bilstm").strip()
+	dataset = _validated_dataset(dataset)
+	active_model = _validated_model(request, model)
 	predictions_df = _load_prediction_frame(dataset=dataset, model=active_model)
 	selected_engine = _resolve_engine_id(predictions_df=predictions_df, engine_id=engine_id)
 	sensor_df = load_sensor_data(dataset=dataset, engine_id=selected_engine).sort_values("cycle")
 	points = _build_health_index_points(sensor_df=sensor_df, limit=limit)
+	if not points:
+		raise HTTPException(status_code=404, detail=f"No sensor data for engine {selected_engine} on {dataset}")
 
 	return DashboardHealthIndexResponse(
 		dataset=dataset,
@@ -750,18 +717,15 @@ def dashboard_export_csv(
 	limit: int = Query(default=180, ge=30, le=500),
 ) -> StreamingResponse:
 	"""Export tab-level dashboard data as CSV."""
-	dataset = dataset.upper().strip()
-	active_model = (model or request.app.state.model_name or "bilstm").strip()
+	dataset = _validated_dataset(dataset)
+	active_model = _validated_model(request, model)
 	kind_normalized = kind.strip().lower()
 
 	if kind_normalized not in {"single_engine", "residuals", "health_index", "model_comparison"}:
 		raise HTTPException(status_code=422, detail=f"Unsupported export kind: {kind}")
 
 	if kind_normalized == "model_comparison":
-		comparison_table = load_model_comparison_table()
-		if "Dataset" in comparison_table.columns:
-			comparison_table = comparison_table[comparison_table["Dataset"].astype(str).str.upper() == dataset]
-		csv_df = comparison_table.sort_values("RMSE").head(limit)
+		csv_df = _comparison_rows(dataset).head(limit)
 	else:
 		predictions_df = _load_prediction_frame(dataset=dataset, model=active_model)
 		selected_engine = _resolve_engine_id(predictions_df=predictions_df, engine_id=engine_id)
@@ -778,6 +742,8 @@ def dashboard_export_csv(
 			points = _build_health_index_points(sensor_df=sensor_df, limit=limit)
 			csv_df = pd.DataFrame([point.model_dump() for point in points])
 			csv_df.insert(0, "engine_id", selected_engine)
+	if csv_df.empty:
+		raise HTTPException(status_code=404, detail="No data to export for this selection")
 
 	buffer = StringIO()
 	csv_df.to_csv(buffer, index=False)

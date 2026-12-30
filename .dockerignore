@@ -1,0 +1,23 @@
+# Version control and secrets
+.git
+.gitignore
+**/.env
+**/.env.*
+!.env.example
+
+# Local environments and caches
+.venv
+venv
+**/node_modules
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Generated files
+mlruns
+experiments/predictions
+experiments/checkpoints
+logs
+data/processed

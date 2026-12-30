@@ -179,9 +179,8 @@ class TestNasaScore:
         
         score = nasa_score(y_true, y_pred)
         # d = 90 - 100 = -10
-        # loss = exp(-(-10)/13) - 1 = exp(10/13) - 1 ≈ 0.238
-        assert score > 0
-        assert score < 1  # Early predictions penalized lightly
+        # loss = exp(-(-10)/13) - 1 = exp(10/13) - 1 ≈ 1.158
+        assert np.isclose(score, np.exp(10 / 13) - 1)
 
     def test_nasa_score_late_prediction(self):
         """Test NASA score for late prediction (prediction > true)."""

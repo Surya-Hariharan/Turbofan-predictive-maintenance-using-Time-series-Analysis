@@ -29,12 +29,14 @@ import {
 } from "recharts";
 
 import {
-  buildDashboardExportCsvUrl,
+  ApiError,
+  downloadDashboardCsv,
   fetchDashboardOverview,
   fetchHealthIndex,
   fetchModelComparison,
   fetchResiduals,
   fetchSingleEngine,
+  setApiKey,
   type DashboardOverview,
   type ComparisonItem,
   type ExportKind,
@@ -201,7 +203,49 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-function formatKpiValue(label: string, value: number): string {
+function formatNumber(value: number | null, digits: number): string {
+  return value === null ? "–" : value.toFixed(digits);
+}
+
+function formatAge(seconds: number): string {
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))}m ago`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h ago`;
+  return `${Math.round(seconds / 86400)}d ago`;
+}
+
+function ApiKeyForm({ onSubmit }: { onSubmit: (key: string) => void }) {
+  const [key, setKey] = useState("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (key.trim()) onSubmit(key);
+      }}
+      className="flex gap-2"
+    >
+      <input
+        type="password"
+        value={key}
+        onChange={(event) => setKey(event.target.value)}
+        placeholder="API key"
+        aria-label="API key"
+        autoComplete="off"
+        className="flex-1 min-w-0 px-3 py-2 rounded-lg glass mono text-sm"
+      />
+      <button
+        type="submit"
+        className="px-4 py-2 rounded-lg bg-[var(--cyan)]/20 border border-[var(--cyan)]/50 text-[var(--cyan)]"
+      >
+        Connect
+      </button>
+    </form>
+  );
+}
+
+function formatKpiValue(label: string, value: number | null): string {
+  if (value === null) {
+    return "–";
+  }
   if (label === "Inference") {
     return `${Math.round(value)}ms`;
   }
@@ -236,7 +280,8 @@ export default function Dashboard() {
   const [model, setModel] = useState("");
   const [dashboard, setDashboard] = useState<DashboardOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
+  const [tabError, setTabError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [activeEngines, setActiveEngines] = useState<Record<string, boolean>>({});
   const [tabLoading, setTabLoading] = useState(false);
@@ -284,7 +329,9 @@ export default function Dashboard() {
         });
       } catch (e) {
         if (!cancelled) {
-          setError(e instanceof Error ? e.message : "Failed to load dashboard data");
+          // Clear the old data so one model's numbers never stay under another's name.
+          setDashboard(null);
+          setError(e instanceof Error ? e : new Error("Failed to load dashboard data"));
         }
       } finally {
         if (!cancelled) {
@@ -347,6 +394,7 @@ export default function Dashboard() {
     const controller = new AbortController();
     const requestId = ++tabRequestId.current;
     setTabLoading(true);
+    setTabError(null);
     setSingleEngineSeries([]);
     setComparisonItems([]);
     setResidualSeries([]);
@@ -356,6 +404,11 @@ export default function Dashboard() {
     const finishRequest = () => {
       if (isCurrentRequest()) {
         setTabLoading(false);
+      }
+    };
+    const failRequest = (e: unknown) => {
+      if (isCurrentRequest()) {
+        setTabError(e instanceof Error ? e.message : "Failed to load this tab");
       }
     };
 
@@ -372,6 +425,7 @@ export default function Dashboard() {
             setSingleEngineSeries(payload.points);
           }
         })
+        .catch(failRequest)
         .finally(finishRequest);
     } else if (tab === "Model Comparison") {
       void fetchModelComparison({ dataset, limit: 3, signal: controller.signal })
@@ -380,6 +434,7 @@ export default function Dashboard() {
             setComparisonItems(payload.items);
           }
         })
+        .catch(failRequest)
         .finally(finishRequest);
     } else if (tab === "Residuals") {
       void fetchResiduals({
@@ -394,6 +449,7 @@ export default function Dashboard() {
             setResidualSeries(payload.residuals.map((point) => ({ cycle: point.cycle, residual: point.residual })));
           }
         })
+        .catch(failRequest)
         .finally(finishRequest);
     } else {
       void fetchHealthIndex({
@@ -408,6 +464,7 @@ export default function Dashboard() {
             setHealthSeries(payload.points.map((point) => ({ cycle: point.cycle, PC1: point.pc1, PC2: point.pc2, PC3: point.pc3 })));
           }
         })
+        .catch(failRequest)
         .finally(finishRequest);
     }
 
@@ -425,13 +482,16 @@ export default function Dashboard() {
           ? "residuals"
           : "health_index";
 
-  const exportUrl = buildDashboardExportCsvUrl({
-    kind: exportKind,
-    dataset,
-    model: model || undefined,
-    engineId: selectedEngineId,
-    limit: 220,
-  });
+  const exportCsv = () => {
+    setTabError(null);
+    downloadDashboardCsv({
+      kind: exportKind,
+      dataset,
+      model: model || undefined,
+      engineId: selectedEngineId,
+      limit: 220,
+    }).catch((e: unknown) => setTabError(e instanceof Error ? e.message : "Export failed"));
+  };
 
   if (loading && !dashboard) {
     return (
@@ -445,17 +505,32 @@ export default function Dashboard() {
   }
 
   if (error && !dashboard) {
+    const needsKey = error instanceof ApiError && error.status === 401;
     return (
       <div className="min-h-screen grid-bg flex items-center justify-center p-6">
         <div className="glass-strong rounded-2xl p-8 max-w-lg w-full text-center">
-          <div className="text-sm uppercase tracking-widest text-[var(--danger)] mb-2">API Error</div>
-          <p className="text-sm text-muted-foreground mb-4">{error}</p>
-          <button
-            onClick={() => setReloadToken((v) => v + 1)}
-            className="px-4 py-2 rounded-lg bg-[var(--cyan)]/20 border border-[var(--cyan)]/50 text-[var(--cyan)]"
-          >
-            Retry
-          </button>
+          <div className="text-sm uppercase tracking-widest text-[var(--danger)] mb-2">
+            {needsKey ? "API Key Required" : "No Dashboard Data"}
+          </div>
+          <p className="text-sm text-muted-foreground mb-4">{error.message}</p>
+          {needsKey ? (
+            <ApiKeyForm
+              onSubmit={(key) => {
+                setApiKey(key);
+                setReloadToken((v) => v + 1);
+              }}
+            />
+          ) : (
+            <button
+              onClick={() => {
+                setModel("");
+                setReloadToken((v) => v + 1);
+              }}
+              className="px-4 py-2 rounded-lg bg-[var(--cyan)]/20 border border-[var(--cyan)]/50 text-[var(--cyan)]"
+            >
+              Retry
+            </button>
+          )}
         </div>
       </div>
     );
@@ -493,7 +568,7 @@ export default function Dashboard() {
             <div className="text-right mono">
               <div className="text-sm">{now.toLocaleTimeString()}</div>
               <div className="text-[10px] text-muted-foreground">
-                Refreshed {Math.max(1, Math.round(dashboard.last_refresh_age_seconds))}s ago
+                Predictions saved {formatAge(dashboard.predictions_age_seconds)}
               </div>
             </div>
             <button className="w-9 h-9 rounded-lg glass hover-lift flex items-center justify-center" aria-label="Settings">
@@ -570,7 +645,7 @@ export default function Dashboard() {
                       <div className="text-right">
                         <div className="flex items-center gap-1 text-[var(--danger)] text-xs mono">
                           <TrendingDown className="w-3 h-3" />
-                          {e.trend.toFixed(2)}/cyc
+                          {formatNumber(e.trend, 2)}/cyc
                         </div>
                         <StatusBadge status={e.status} />
                       </div>
@@ -725,7 +800,7 @@ export default function Dashboard() {
                   <div key={m.label} className="rounded-xl p-3 glass hover-lift">
                     <div className="text-[10px] uppercase tracking-widest text-muted-foreground mb-1">{m.label}</div>
                     <div className={`mono text-xl font-bold ${METRIC_TONES[m.label] ?? "tone-cyan"}`}>
-                      {m.label === "R²" ? m.value.toFixed(3) : m.value.toFixed(2)}
+                      {formatNumber(m.value, m.label === "R²" ? 3 : 2)}
                     </div>
                     <Sparkline data={m.trend} color={m.color} />
                   </div>
@@ -739,43 +814,47 @@ export default function Dashboard() {
                 <div className="flex items-center justify-between p-3 rounded-xl glass">
                   <div>
                     <div className="text-xs uppercase tracking-wider text-muted-foreground">ADF Test</div>
-                    <div className="mono text-sm">p = {stationarity.adf_pvalue.toFixed(3)}</div>
+                    <div className="mono text-sm">p = {formatNumber(stationarity.adf_pvalue, 3)}</div>
                   </div>
                   <span
                     className={`px-2 py-1 text-[10px] uppercase tracking-wider rounded-full border ${
-                      stationarity.adf_status === "stationary"
+                      stationarity.adf_status === null
+                        ? "glass text-muted-foreground"
+                        : stationarity.adf_status === "stationary"
                         ? "bg-[var(--emerald)]/15 border-[var(--emerald)]/40 text-[var(--emerald)]"
                         : "bg-[var(--danger)]/15 border-[var(--danger)]/40 text-[var(--danger)]"
                     }`}
                   >
-                    {stationarity.adf_status}
+                    {stationarity.adf_status ?? "no data"}
                   </span>
                 </div>
                 <div className="flex items-center justify-between p-3 rounded-xl glass">
                   <div>
                     <div className="text-xs uppercase tracking-wider text-muted-foreground">KPSS Test</div>
-                    <div className="mono text-sm">p = {stationarity.kpss_pvalue.toFixed(3)}</div>
+                    <div className="mono text-sm">p = {formatNumber(stationarity.kpss_pvalue, 3)}</div>
                   </div>
                   <span
                     className={`px-2 py-1 text-[10px] uppercase tracking-wider rounded-full border ${
-                      stationarity.kpss_status === "stationary"
+                      stationarity.kpss_status === null
+                        ? "glass text-muted-foreground"
+                        : stationarity.kpss_status === "stationary"
                         ? "bg-[var(--emerald)]/15 border-[var(--emerald)]/40 text-[var(--emerald)]"
                         : stationarity.kpss_status === "borderline"
                           ? "bg-[var(--warning)]/15 border-[var(--warning)]/40 text-[var(--warning)]"
                           : "bg-[var(--danger)]/15 border-[var(--danger)]/40 text-[var(--danger)]"
                     }`}
                   >
-                    {stationarity.kpss_status}
+                    {stationarity.kpss_status ?? "no data"}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 pt-2">
                   <div className="text-center p-2 rounded-lg glass">
                     <div className="text-[9px] uppercase text-muted-foreground tracking-wider">ACF Lag</div>
-                    <div className="mono text-sm">{stationarity.acf_lag}</div>
+                    <div className="mono text-sm">{stationarity.acf_lag ?? "–"}</div>
                   </div>
                   <div className="text-center p-2 rounded-lg glass">
                     <div className="text-[9px] uppercase text-muted-foreground tracking-wider">PACF Lag</div>
-                    <div className="mono text-sm">{stationarity.pacf_lag}</div>
+                    <div className="mono text-sm">{stationarity.pacf_lag ?? "–"}</div>
                   </div>
                 </div>
               </div>
@@ -804,9 +883,9 @@ export default function Dashboard() {
                 ))}
               </div>
               <div className="text-[10px] text-muted-foreground space-y-1 mono mb-4">
-                <div className="flex justify-between"><span>Trained On</span><span>{dashboard.model_stats.trained_on}</span></div>
-                <div className="flex justify-between"><span>Split</span><span>{dashboard.model_stats.split}</span></div>
-                <div className="flex justify-between"><span>Params</span><span>{dashboard.model_stats.params.toLocaleString()}</span></div>
+                <div className="flex justify-between"><span>Trained On</span><span>{dashboard.model_stats.trained_on ?? "–"}</span></div>
+                <div className="flex justify-between"><span>Split</span><span>{dashboard.model_stats.split ?? "–"}</span></div>
+                <div className="flex justify-between"><span>Params</span><span>{dashboard.model_stats.params?.toLocaleString() ?? "–"}</span></div>
               </div>
               <button className="w-full py-2.5 rounded-xl bg-gradient-to-r from-[var(--cyan)] to-[var(--purple)] text-[#0a0e27] font-semibold text-sm flex items-center justify-center gap-2 hover-lift glow-cyan">
                 <Power className="w-4 h-4" /> Run Inference
@@ -830,16 +909,17 @@ export default function Dashboard() {
                 </button>
               ))}
             </div>
-            <a
-              href={exportUrl}
+            <button
+              onClick={exportCsv}
               className="flex items-center gap-2 px-4 py-2 rounded-xl glass hover-lift text-xs uppercase tracking-wider"
             >
               <Download className="w-3.5 h-3.5" /> Export CSV
-            </a>
+            </button>
           </div>
 
           <div className="h-64">
             {tabLoading && <div className="text-xs text-muted-foreground mono mb-2">Loading {tab} data...</div>}
+            {tabError && <div role="alert" className="text-xs text-[var(--danger)] mono mb-2">{tabError}</div>}
             {tab === "Single Engine" && (
               primaryEngine ? (
                 singleEngineSeries.length > 0 ? (
@@ -880,7 +960,6 @@ export default function Dashboard() {
                         <div className="mono text-3xl font-bold mt-2 text-gradient">{m.rmse.toFixed(2)}</div>
                         <div className="text-[10px] text-muted-foreground">RMSE</div>
                       </div>
-                      <Sparkline data={m.trend} color="var(--cyan)" />
                     </div>
                   ))}
                 </div>

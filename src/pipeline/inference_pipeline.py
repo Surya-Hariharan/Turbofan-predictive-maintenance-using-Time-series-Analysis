@@ -158,6 +158,9 @@ def run_inference(
 		model_type=model_type,
 		data_dir=data_dir,
 	)
+	# Record the source model so the dashboards never show one model's
+	# predictions under another model's name.
+	predictions["checkpoint"] = Path(model_path).name
 	output_dir = Path(output_dir)
 	output_dir.mkdir(parents=True, exist_ok=True)
 	output_path = output_dir / f"predictions_{model_type.lower()}_{dataset}.csv"

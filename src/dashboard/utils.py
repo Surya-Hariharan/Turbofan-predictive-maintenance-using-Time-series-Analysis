@@ -1,9 +1,12 @@
-"""Utility helpers for dashboard data access and summary statistics."""
+"""Data access and summary statistics for the dashboards and the API.
+
+Nothing here invents data. When a file is missing, loaders return an empty
+table with the expected columns, and callers must show that as "no data".
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -19,18 +22,51 @@ RAW_DIR = DATA_DIR / "raw"
 PROCESSED_DIR = DATA_DIR / "processed"
 
 
-def _dataset_seed(dataset: str) -> int:
-    return sum(ord(char) for char in dataset)
+DATASETS = ("FD001", "FD002", "FD003", "FD004")
+MODEL_TYPES = ("bilstm", "cnn_lstm", "star", "sarimax")
+
+PREDICTION_COLUMNS = ["engine_id", "cycle", "rul_true", "rul_pred", "error", "abs_error", "dataset", "model"]
+SENSOR_COLUMNS = (
+    ["engine_id", "cycle"]
+    + [f"op_setting_{idx}" for idx in range(1, 4)]
+    + [f"sensor_{idx}" for idx in range(1, 22)]
+)
+HEALTH_COLUMNS = ["engine_id", "cycle", "health_index"]
+COMPARISON_COLUMNS = ["Model", "Dataset", "RMSE", "MAE", "NASA Score", "Ljung-Box OK", "Training Time", "Params"]
 
 
-def _prediction_candidates(dataset: str, model: str) -> list[Path]:
-    model = model.lower().strip()
+def _prediction_candidates(dataset: str, model_type: str) -> list[Path]:
     return [
-        PREDICTIONS_DIR / f"predictions_{model}_{dataset}.csv",
-        EXPERIMENTS_DIR / f"predictions_{model}_{dataset}.csv",
-        EXPERIMENTS_DIR / f"{model}_{dataset}_predictions.csv",
-        EXPERIMENTS_DIR / f"predictions_{dataset}_{model}.csv",
+        PREDICTIONS_DIR / f"predictions_{model_type}_{dataset}.csv",
+        EXPERIMENTS_DIR / f"predictions_{model_type}_{dataset}.csv",
+        EXPERIMENTS_DIR / f"{model_type}_{dataset}_predictions.csv",
+        EXPERIMENTS_DIR / f"predictions_{dataset}_{model_type}.csv",
     ]
+
+
+def _checkpoint_that_made(path: Path) -> str | None:
+    """Return the checkpoint name recorded in a prediction file, if any."""
+    source = pd.read_csv(path, usecols=lambda column: column == "checkpoint", nrows=1)
+    return None if source.empty else str(source["checkpoint"].iloc[0])
+
+
+def find_prediction_file(dataset: str, model: str) -> Path | None:
+    """Locate the prediction file for a model type or a checkpoint file name.
+
+    A checkpoint name only matches a file that records the same checkpoint, so
+    one model's predictions are never shown under another model's name.
+    """
+    if dataset not in DATASETS:
+        return None
+    model = model.strip()
+    if model.lower() in MODEL_TYPES:
+        paths = _prediction_candidates(dataset, model.lower())
+        return next((path for path in paths if path.exists()), None)
+    for model_type in MODEL_TYPES:
+        for path in _prediction_candidates(dataset, model_type):
+            if path.exists() and _checkpoint_that_made(path) == model:
+                return path
+    return None
 
 
 def _raw_file_candidates(dataset: str) -> list[Path]:
@@ -50,72 +86,21 @@ def _load_existing_csv(paths: list[Path]) -> pd.DataFrame | None:
 
 
 def _load_any_raw(dataset: str) -> pd.DataFrame:
+    if dataset not in DATASETS:
+        return pd.DataFrame()
     for path in _raw_file_candidates(dataset):
         if path.exists():
             return load_cmapss(str(path))
     return pd.DataFrame()
 
 
-def _synthetic_predictions(dataset: str, model: str) -> pd.DataFrame:
-    """Generate synthetic predictions as fallback when real inference artifacts don't exist.
-    
-    TODO: Wire up inference → CSV pipeline to replace this synthetic fallback.
-    Needed:
-    1. Run inference pipeline (scripts/inference.py or src/pipeline/inference_pipeline.py)
-    2. Save predictions to experiments/predictions_{model}_{dataset}.csv
-    3. Format: engine_id, cycle, rul_true, rul_pred, error, abs_error, dataset, model
-    
-    This function is used by load_predictions() when no real CSV is found.
-    """
-    rng = np.random.default_rng(_dataset_seed(dataset) + len(model))
-    engines = np.arange(1, 51)
-    cycles = np.repeat(np.arange(1, 181), len(engines))
-    engine_ids = np.tile(engines, 180)
-    base_decay = 125 - 0.55 * cycles - (engine_ids % 8) * 1.7
-    true_rul = np.clip(base_decay + rng.normal(0, 2.5, size=cycles.size), 0, 125)
-    model_bias = -2.0 if "cnn" in model else 1.5
-    pred_rul = np.clip(true_rul + rng.normal(model_bias, 6.5, size=cycles.size), 0, 125)
-    error = pred_rul - true_rul
-    return pd.DataFrame(
-        {
-            "engine_id": engine_ids,
-            "cycle": cycles,
-            "rul_true": true_rul,
-            "rul_pred": pred_rul,
-            "error": error,
-            "abs_error": np.abs(error),
-            "dataset": dataset,
-            "model": model,
-        }
-    )
-
-
-def _synthetic_sensor_data(dataset: str, engine_id: int) -> pd.DataFrame:
-    rng = np.random.default_rng(_dataset_seed(dataset) + engine_id)
-    cycles = np.arange(1, 201)
-    data: dict[str, Any] = {
-        "engine_id": np.full(cycles.size, engine_id),
-        "cycle": cycles,
-        "op_setting_1": np.sin(cycles / 25.0) + rng.normal(0, 0.05, size=cycles.size),
-        "op_setting_2": np.cos(cycles / 31.0) + rng.normal(0, 0.05, size=cycles.size),
-        "op_setting_3": rng.normal(0, 0.15, size=cycles.size),
-    }
-    degradation = np.linspace(0.0, 1.0, cycles.size)
-    for sensor_idx in range(1, 22):
-        trend = (sensor_idx % 4 - 1.5) * 0.15
-        heating = degradation * (0.6 + 0.03 * sensor_idx)
-        values = 0.8 * np.sin(cycles / (8.0 + sensor_idx)) + trend * cycles / 200.0 + heating
-        data[f"sensor_{sensor_idx}"] = values + rng.normal(0, 0.12, size=cycles.size)
-    return pd.DataFrame(data)
-
-
 def load_predictions(dataset: str, model: str) -> pd.DataFrame:
-    """Load model predictions for a dataset from artifacts or synthetic fallback."""
-    df = _load_existing_csv(_prediction_candidates(dataset, model))
-    if df is None:
-        return _synthetic_predictions(dataset, model)
+    """Load saved model predictions. Empty when no matching file exists."""
+    path = find_prediction_file(dataset, model)
+    if path is None:
+        return pd.DataFrame(columns=PREDICTION_COLUMNS)
 
-    df = df.copy()
+    df = pd.read_csv(path)
     df.columns = [column.strip() for column in df.columns]
     if "rul_predicted" in df.columns and "rul_pred" not in df.columns:
         df["rul_pred"] = df["rul_predicted"]
@@ -135,14 +120,12 @@ def load_predictions(dataset: str, model: str) -> pd.DataFrame:
     return df
 
 
-def load_sensor_data(dataset: str, engine_id: int) -> pd.DataFrame:
-    """Load trajectory sensor data for a specific engine."""
+def load_sensor_data(dataset: str, engine_id: int | None) -> pd.DataFrame:
+    """Load sensor readings for one engine. Empty when there are none."""
     raw_df = _load_any_raw(dataset)
     if raw_df.empty:
-        return _synthetic_sensor_data(dataset, engine_id)
-    engine_df = raw_df[raw_df["engine_id"] == engine_id].copy()
-    if engine_df.empty:
-        return _synthetic_sensor_data(dataset, engine_id)
+        return pd.DataFrame(columns=SENSOR_COLUMNS)
+    engine_df = raw_df[raw_df["engine_id"] == engine_id]
     return engine_df.sort_values("cycle").reset_index(drop=True)
 
 
@@ -159,8 +142,8 @@ def load_health_index(dataset: str) -> pd.DataFrame:
 
     sensor_df = load_sensor_data(dataset, engine_id=1)
     sensor_cols = [column for column in sensor_df.columns if column.startswith("sensor_")]
-    if not sensor_cols:
-        return pd.DataFrame({"engine_id": [1], "cycle": [1], "health_index": [1.0]})
+    if sensor_df.empty or not sensor_cols:
+        return pd.DataFrame(columns=HEALTH_COLUMNS)
 
     normalized = sensor_df[sensor_cols].apply(lambda series: (series - series.mean()) / (series.std() + 1e-6))
     health = 1.0 - normalized.abs().mean(axis=1)
@@ -174,14 +157,14 @@ def load_health_index(dataset: str) -> pd.DataFrame:
     )
 
 
-def compute_fleet_summary(predictions_df: pd.DataFrame) -> dict[str, float]:
-    """Compute top-level fleet KPIs from prediction records."""
+def compute_fleet_summary(predictions_df: pd.DataFrame) -> dict[str, float | None]:
+    """Compute top-level fleet KPIs. Values that cannot be computed are None."""
     if predictions_df.empty:
         return {
-            "total_engines": 0,
-            "critical_engines": 0,
-            "average_rul": 0.0,
-            "best_model_nasa_score": 0.0,
+            "total_engines": None,
+            "critical_engines": None,
+            "average_rul": None,
+            "best_model_nasa_score": None,
         }
 
     latest = (
@@ -189,11 +172,11 @@ def compute_fleet_summary(predictions_df: pd.DataFrame) -> dict[str, float]:
     )
     total_engines = int(latest["engine_id"].nunique())
     critical_engines = int((latest["rul_pred"] < 40).sum())
-    average_rul = float(latest["rul_pred"].mean()) if not latest.empty else 0.0
+    average_rul = float(latest["rul_pred"].mean())
 
-    nasa_score_value = 0.0
-    if {"rul_pred", "rul_true"}.issubset(predictions_df.columns):
-        errors = latest["rul_pred"] - latest["rul_true"]
+    nasa_score_value = None
+    errors = (latest["rul_pred"] - latest["rul_true"]).dropna()
+    if not errors.empty:
         late = np.exp(np.clip(errors, a_min=0, a_max=None) / 10.0) - 1.0
         early = np.exp(np.clip(-errors, a_min=0, a_max=None) / 13.0) - 1.0
         nasa_score_value = float((late + early).sum())
@@ -210,37 +193,12 @@ def get_engine_list(dataset: str) -> list[int]:
     """Return available engine IDs for a dataset."""
     raw_df = _load_any_raw(dataset)
     if raw_df.empty:
-        return list(range(1, 51))
+        return []
     return sorted(int(value) for value in raw_df["engine_id"].unique())
 
 
-def _synthetic_comparison() -> pd.DataFrame:
-    datasets = ["FD001", "FD002", "FD003", "FD004"]
-    models = ["bilstm", "cnn_lstm", "sarimax", "star"]
-    rng = np.random.default_rng(7)
-    rows: list[dict[str, Any]] = []
-    for dataset in datasets:
-        for model in models:
-            rmse = float(rng.uniform(8.0, 22.0) - (2.5 if model == "cnn_lstm" else 0.0))
-            mae = float(rmse * rng.uniform(0.72, 0.9))
-            nasa = float(rng.uniform(35.0, 210.0) - (18.0 if model == "cnn_lstm" else 0.0))
-            rows.append(
-                {
-                    "Model": model,
-                    "Dataset": dataset,
-                    "RMSE": round(rmse, 3),
-                    "MAE": round(mae, 3),
-                    "NASA Score": round(max(0.1, nasa), 3),
-                    "Ljung-Box OK": bool(rng.integers(0, 2)),
-                    "Training Time": round(float(rng.uniform(18.0, 320.0)), 2),
-                    "Params": int(rng.integers(1200, 85000)),
-                }
-            )
-    return pd.DataFrame(rows)
-
-
 def load_model_comparison_table() -> pd.DataFrame:
-    """Load the model-comparison leaderboard table if available."""
+    """Load the model leaderboard. Empty when absent; missing metrics stay blank."""
     candidates = [
         EXPERIMENTS_DIR / "final_comparison_table.csv",
         EXPERIMENTS_DIR / "comparison" / "final_comparison_table.csv",
@@ -248,7 +206,7 @@ def load_model_comparison_table() -> pd.DataFrame:
     ]
     df = _load_existing_csv(candidates)
     if df is None:
-        return _synthetic_comparison()
+        return pd.DataFrame(columns=COMPARISON_COLUMNS)
 
     column_map = {
         "model": "Model",
@@ -261,12 +219,4 @@ def load_model_comparison_table() -> pd.DataFrame:
         "params": "Params",
     }
     df = df.rename(columns={k: v for k, v in column_map.items() if k in df.columns})
-    for column in ["Model", "Dataset", "RMSE", "MAE", "NASA Score", "Ljung-Box OK", "Training Time", "Params"]:
-        if column not in df.columns:
-            if column == "Ljung-Box OK":
-                df[column] = True
-            elif column in {"Model", "Dataset"}:
-                df[column] = "unknown"
-            else:
-                df[column] = 0.0
-    return df[["Model", "Dataset", "RMSE", "MAE", "NASA Score", "Ljung-Box OK", "Training Time", "Params"]]
+    return df.reindex(columns=COMPARISON_COLUMNS)

@@ -21,12 +21,13 @@ from src.data.preprocessing import (
 	select_feature_columns,
 )
 from src.data.windowing import create_engine_windows
-from src.models.deep_learning.cnn_lstm_model import CNNLSTMModel
-from src.models.deep_learning.lstm_model import BiLSTMModel
+from src.models.checkpoint import build_model as _build_model
+from src.models.checkpoint import load_checkpoint, save_checkpoint
+from src.utils.config_loader import get_checkpoint_dir
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_CHECKPOINT_DIR = REPO_ROOT / "models" / "checkpoints"
+DEFAULT_CHECKPOINT_DIR = get_checkpoint_dir()
 DEFAULT_MAX_RUL = 125
 
 
@@ -67,32 +68,6 @@ def _training_config(config: dict[str, Any] | None) -> dict[str, Any]:
 		"num_layers": int(model_cfg.get("num_layers", 2)),
 		"dropout": float(model_cfg.get("dropout", 0.2)),
 	}
-
-
-def _build_model(
-	model_type: str,
-	n_features: int,
-	hidden_size: int = 64,
-	num_layers: int = 2,
-	dropout: float = 0.2,
-) -> nn.Module:
-	"""Construct a supported RUL model."""
-	model_type = model_type.lower().strip()
-	if model_type == "bilstm":
-		return BiLSTMModel(
-			input_size=n_features,
-			hidden_size=hidden_size,
-			num_layers=num_layers,
-			dropout=dropout,
-		)
-	if model_type == "cnn_lstm":
-		return CNNLSTMModel(
-			n_features=n_features,
-			hidden_dim=hidden_size,
-			num_lstm_layers=num_layers,
-			dropout_rate=dropout,
-		)
-	raise ValueError("model_type must be 'bilstm' or 'cnn_lstm'")
 
 
 def _prepare_windows(
@@ -248,62 +223,24 @@ def _train_model(
 	}
 
 
-def save_pretrained(model: nn.Module, scaler: StandardScaler, path: Path) -> None:
+def save_pretrained(
+	model: nn.Module,
+	scaler: StandardScaler,
+	path: Path,
+	metadata: dict[str, Any] | None = None,
+) -> None:
 	"""Save a model checkpoint together with its fitted scaler."""
-	path = Path(path)
-	path.parent.mkdir(parents=True, exist_ok=True)
-
-	if isinstance(model, BiLSTMModel):
-		model_type = "bilstm"
-		n_features = int(model.lstm.input_size)
-		hidden_size = int(model.lstm.hidden_size)
-		num_layers = int(model.lstm.num_layers)
-		dropout = float(model.lstm.dropout)
-	elif isinstance(model, CNNLSTMModel):
-		model_type = "cnn_lstm"
-		n_features = int(model.conv1.in_channels)
-		hidden_size = int(model.lstm.hidden_size)
-		num_layers = int(model.lstm.num_layers)
-		dropout = float(model.lstm.dropout)
-	else:
-		raise TypeError("Unsupported model type for checkpoint saving")
-
-	torch.save(
-		{
-			"model_type": model_type,
-			"n_features": n_features,
-			"hidden_size": hidden_size,
-			"num_layers": num_layers,
-			"dropout": dropout,
-			"model_state_dict": model.state_dict(),
-			"scaler": scaler,
-		},
-		path,
-	)
+	save_checkpoint(model, scaler, path, metadata=metadata)
 
 
 def load_pretrained(path: Path, model_type: str) -> tuple[nn.Module, StandardScaler]:
-	"""Load a pretrained model checkpoint and its scaler from disk."""
-	checkpoint = torch.load(Path(path), map_location="cpu", weights_only=False)
+	"""Load a model checkpoint and its scaler, checking the expected model type."""
+	model, scaler, info = load_checkpoint(path)
 	requested_type = model_type.lower().strip()
-	checkpoint_type = str(checkpoint.get("model_type", requested_type)).lower()
-	if checkpoint_type != requested_type:
+	if info["model_type"] != requested_type:
 		raise ValueError(
-			f"Checkpoint model_type={checkpoint_type!r} does not match requested {requested_type!r}"
+			f"Checkpoint model_type={info['model_type']!r} does not match requested {requested_type!r}"
 		)
-
-	model = _build_model(
-		model_type=requested_type,
-		n_features=int(checkpoint["n_features"]),
-		hidden_size=int(checkpoint.get("hidden_size", 64)),
-		num_layers=int(checkpoint.get("num_layers", 2)),
-		dropout=float(checkpoint.get("dropout", 0.2)),
-	)
-	model.load_state_dict(checkpoint["model_state_dict"])
-	scaler = checkpoint["scaler"]
-	if not isinstance(scaler, StandardScaler):
-		raise TypeError("Loaded checkpoint does not contain a StandardScaler instance")
-	model.eval()
 	return model, scaler
 
 
@@ -350,7 +287,22 @@ def pretrain_on_source(
 	)
 
 	checkpoint_path = DEFAULT_CHECKPOINT_DIR / f"pretrained_{model_type.lower()}_{source_dataset}.pt"
-	save_pretrained(model, scaler, checkpoint_path)
+	save_pretrained(
+		model,
+		scaler,
+		checkpoint_path,
+		metadata={
+			"dataset": source_dataset,
+			"window_size": params["window_size"],
+			"max_rul": DEFAULT_MAX_RUL,
+			"val_ratio": params["val_ratio"],
+			"random_state": params["random_state"],
+			"loss": "mse",
+			"use_kalman": params["use_kalman"],
+			"kalman_process_variance": params["kalman_process_variance"],
+			"kalman_measurement_variance": params["kalman_measurement_variance"],
+		},
+	)
 	metrics.update(
 		{
 			"dataset": source_dataset,

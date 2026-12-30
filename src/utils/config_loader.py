@@ -226,6 +226,17 @@ def get_training_config(required: bool = True) -> TrainingConfig:
     return load_config("configs/training_config.yaml", required=required)  # type: ignore
 
 
+def get_checkpoint_dir() -> Path:
+    """Return the one directory that training writes to and serving reads from.
+
+    Uses paths.checkpoint_dir from training_config.yaml. A relative value is
+    resolved against the repository root, not the current working directory.
+    """
+    configured = get_training_config(required=False).get("paths", {}).get("checkpoint_dir")
+    repo_root = Path(__file__).resolve().parents[2]
+    return repo_root / (configured or "models/checkpoints")
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Utility: validate configuration structure
 # ──────────────────────────────────────────────────────────────────────────────

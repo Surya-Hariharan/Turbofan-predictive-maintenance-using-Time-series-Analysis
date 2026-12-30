@@ -15,6 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.utils.config_loader import get_checkpoint_dir
 from src.utils.helpers import ensure_dir
 
 
@@ -133,7 +134,7 @@ def main() -> None:
 
     # Inference
     if not args.skip_inference:
-        model_path = REPO_ROOT / f"models/lstm/bilstm_{args.dataset}.pt"
+        model_path = get_checkpoint_dir() / f"bilstm_{args.dataset.upper()}.pt"
         if not model_path.exists():
             print(f"\n⚠ Model checkpoint not found at {model_path}")
             print(f"  Skipping inference (run training first)")

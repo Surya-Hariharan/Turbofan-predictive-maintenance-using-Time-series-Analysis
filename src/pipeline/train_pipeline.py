@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 
 import numpy as np
-import torch
 from sklearn.preprocessing import StandardScaler
 
 from src.data.ingestion import load_cmapss
@@ -17,10 +16,9 @@ from src.data.preprocessing import (
 from src.data.windowing import create_engine_windows
 from src.evaluation.metrics import mae, rmse
 from src.evaluation.nasa_score import nasa_score
-from src.models.deep_learning.lstm_model import BiLSTMModel
-from src.models.deep_learning.cnn_lstm_model import CNNLSTMModel
+from src.models.checkpoint import save_checkpoint
 from src.models.deep_learning.trainer import predict_model, train_model
-from src.utils.config_loader import load_config
+from src.utils.config_loader import get_checkpoint_dir, load_config
 from src.utils.helpers import save_artifact, save_json
 
 
@@ -179,7 +177,7 @@ def prepare_train_val_data(
 def run_training_pipeline(
 	file_path: str,
 	dataset_tag: str = "FD001",
-	output_dir: str | Path = "models/lstm",
+	output_dir: str | Path | None = None,
 	window_size: int | None = None,
 	max_rul: int = 130,
 	val_ratio: float = 0.2,
@@ -188,7 +186,7 @@ def run_training_pipeline(
 	batch_size: int = 64,
 	lr: float = 1e-3,
 	patience: int = 10,
-	use_nasa_loss: bool = True,
+	use_nasa_loss: bool = False,
 	use_kalman: bool = False,
 	kalman_process_variance: float = 1e-5,
 	kalman_measurement_variance: float = 1e-2,
@@ -198,7 +196,8 @@ def run_training_pipeline(
 	Args:
 		file_path: Path to raw CMAPSS training file
 		dataset_tag: Dataset identifier (e.g., FD001)
-		output_dir: Directory to save model, scaler, history artifacts
+		output_dir: Directory for model, scaler and history files
+			(default: paths.checkpoint_dir from training_config.yaml)
 		window_size: Temporal window length (default from training_config.yaml)
 		max_rul: RUL clipping value
 		val_ratio: Engine-wise validation split ratio
@@ -207,7 +206,7 @@ def run_training_pipeline(
 		batch_size: Mini-batch size
 		lr: Learning rate
 		patience: Early stopping patience
-		use_nasa_loss: Use NASA asymmetric loss (vs. MSE)
+		use_nasa_loss: Use the NASA asymmetric loss instead of MSE
 		use_kalman: Apply Kalman denoising
 		kalman_process_variance: Kalman process noise
 		kalman_measurement_variance: Kalman measurement noise
@@ -219,7 +218,7 @@ def run_training_pipeline(
 	if window_size is None:
 		config = load_config('configs/training_config.yaml')
 		window_size = config['training']['window_size']
-	output_path = Path(output_dir)
+	output_path = Path(output_dir) if output_dir is not None else get_checkpoint_dir()
 	output_path.mkdir(parents=True, exist_ok=True)
 	
 	scaler_path = output_path / f"scaler_{dataset_tag}.joblib"
@@ -254,29 +253,22 @@ def run_training_pipeline(
 	model_path = output_path / f"bilstm_{dataset_tag}.pt"
 	history_path = output_path / f"history_{dataset_tag}.json"
 
-	# Bundle scaler with model checkpoint for reproducible inference
-	checkpoint = {
-		"model_state_dict": model.state_dict(),
-		"scaler": scaler,
-	}
-	
-	# Extract model metadata for reconstruction during inference
-	if isinstance(model, BiLSTMModel):
-		checkpoint["model_type"] = "bilstm"
-		checkpoint["n_features"] = int(model.lstm.input_size)
-		checkpoint["hidden_size"] = int(model.lstm.hidden_size)
-		checkpoint["num_layers"] = int(model.lstm.num_layers)
-		checkpoint["dropout"] = float(model.lstm.dropout)
-	elif isinstance(model, CNNLSTMModel):
-		checkpoint["model_type"] = "cnn_lstm"
-		checkpoint["n_features"] = int(model.conv1.in_channels)
-		checkpoint["hidden_size"] = int(model.lstm.hidden_size)
-		checkpoint["num_layers"] = int(model.lstm.num_layers)
-		checkpoint["dropout"] = float(model.lstm.dropout)
-	else:
-		raise TypeError(f"Unsupported model type for checkpoint saving: {type(model).__name__}")
-	
-	torch.save(checkpoint, model_path)
+	save_checkpoint(
+		model,
+		scaler,
+		model_path,
+		metadata={
+			"dataset": dataset_tag,
+			"window_size": int(window_size),
+			"max_rul": int(max_rul),
+			"val_ratio": float(val_ratio),
+			"random_state": int(random_state),
+			"loss": "nasa" if use_nasa_loss else "mse",
+			"use_kalman": bool(use_kalman),
+			"kalman_process_variance": float(kalman_process_variance),
+			"kalman_measurement_variance": float(kalman_measurement_variance),
+		},
+	)
 
 	metrics: dict[str, float | str] = {
 		"dataset": dataset_tag,
